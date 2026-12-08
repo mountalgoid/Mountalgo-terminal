@@ -88,7 +88,9 @@ export function computeVolumeProfile(
     };
   }
 
-  const clampedRows = Math.max(20, Math.min(100, numRows));
+  // Ultra-fine resolution: allow up to 400 discrete price rows so each node is as thin and
+  // as precise as the chart's pixel grid permits (super detail + super accurate).
+  const clampedRows = Math.max(20, Math.min(400, Math.round(numRows) || 20));
   const rowHeight = (priceMax - priceMin) / clampedRows;
   const nodes: VolumeProfileNode[] = [];
 
@@ -125,8 +127,10 @@ export function computeVolumeProfile(
     const low = c.low;
     const range = high - low;
 
-    if (range <= 0.000001) {
-      const rIdx = Math.max(0, Math.min(clampedRows - 1, Math.floor((c.close - priceMin) / rowHeight)));
+    if (range <= rowHeight * 0.25) {
+      // Candle thinner than a node: place it on its true center-of-mass row instead of an edge
+      const centerPrice = (high + low + c.close) / 3;
+      const rIdx = Math.max(0, Math.min(clampedRows - 1, Math.floor((centerPrice - priceMin) / rowHeight)));
       nodes[rIdx].totalVol += vol;
       const isBull = c.close >= c.open;
       const rBuy = isBull ? vol * 0.75 : vol * 0.25;
@@ -431,11 +435,12 @@ export function renderVolumeProfileOverlay(params: VolumeProfileRenderContext): 
     const inVa = Boolean(node.inValueArea);
     const isPocNode = Boolean(node.isPoc);
 
-    // Hairline micro-gap (jarak tiap volume sangat tipis: 0.6px - 1.0px)
-    const stepH = Math.max(1.8, Math.abs(yBot - yTop));
-    const gapPx = Math.max(0.6, Math.min(1.0, stepH * 0.10));
-    const nodeH = Math.max(1.2, stepH - gapPx);
-    const nodeY = Math.round(midY - nodeH / 2);
+    // Ultra-thin micro boxes: sub-pixel hairline gap (0.2px - 0.7px) so hundreds of nodes stay separated
+    const stepH = Math.max(0.9, Math.abs(yBot - yTop));
+    const gapPx = Math.max(0.2, Math.min(0.7, stepH * 0.22));
+    const nodeH = Math.max(0.75, stepH - gapPx);
+    // Half-pixel snapping keeps the thin boxes crisp without losing vertical accuracy
+    const nodeY = Math.round((midY - nodeH / 2) * 2) / 2;
 
     const barX = isRightLayout ? (vpEndX - barW) : vpStartX;
 

@@ -6,3 +6,6 @@ coverage/
 *.log
 .env*
 !.env.example
+
+# build output used for Sites deploys
+deploy/static/

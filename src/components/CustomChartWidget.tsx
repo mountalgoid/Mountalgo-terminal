@@ -4797,15 +4797,17 @@ export default function CustomChartWidget({
     );
     if (isVpOverlayActive && !isAlreadyRenderedOnLeftByHeatmap && visibleCandles.length > 0 && priceRange > 0) {
       const vaPct = ((indicators.volumeProfileConfig?.valueAreaPercent ?? 70)) / 100;
+      // Super-detail rows: one discrete node per ~2px of vertical chart space (90 - 320 rows)
+      const vpRows = Math.max(90, Math.min(320, Math.floor(Math.max(120, mainChartHeight) / 2)));
       const firstTime = visibleCandles[0]?.time || 0;
       const lastTime = visibleCandles[visibleCandles.length - 1]?.time || 0;
-      const cacheKey = `${firstTime}_${lastTime}_${priceMin.toFixed(2)}_${priceMax.toFixed(2)}_${vaPct}`;
+      const cacheKey = `${firstTime}_${lastTime}_${priceMin.toFixed(4)}_${priceMax.toFixed(4)}_${vaPct}_${vpRows}`;
 
       let vpvrData: VolumeProfileResult | null = null;
       if (vpvrCacheRef.current.key === cacheKey && vpvrCacheRef.current.data) {
         vpvrData = vpvrCacheRef.current.data;
       } else {
-        vpvrData = computeVolumeProfile(visibleCandles, priceMin, priceMax, 56, vaPct);
+        vpvrData = computeVolumeProfile(visibleCandles, priceMin, priceMax, vpRows, vaPct);
         vpvrCacheRef.current = { key: cacheKey, data: vpvrData };
       }
 

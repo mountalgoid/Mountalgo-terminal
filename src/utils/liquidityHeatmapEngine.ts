@@ -6580,7 +6580,9 @@ export function renderTopmostVolumeProfiles(params: {
 
     let vpvrData: VolumeProfileResult | null = null;
     if (visibleCandles && visibleCandles.length > 0 && effectivePriceMax > effectivePriceMin) {
-      vpvrData = computeVolumeProfile(visibleCandles, effectivePriceMin, effectivePriceMax, 54, vaPct);
+      // Super-detail rows: one discrete node per ~2px of vertical chart space (90 - 320 rows)
+      const vpRows = Math.max(90, Math.min(320, Math.floor(Math.max(120, mainChartHeight) / 2)));
+      vpvrData = computeVolumeProfile(visibleCandles, effectivePriceMin, effectivePriceMax, vpRows, vaPct);
     } else if (data.profileLadder && data.profileLadder.length > 0) {
       const ladder = data.profileLadder;
       let totalAllVol = 0;
