@@ -1,10 +1,7 @@
-import React, { useEffect, useState, useRef } from 'react';
-import { motion, AnimatePresence } from 'motion/react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  BarChart3, Layers, Zap, Shield, Globe2, Activity,
-  ArrowUpRight, ChevronDown, Monitor,
-  LayoutDashboard, Crosshair,
-  CandlestickChart, Sparkles, Wifi
+  ArrowUpRight, BarChart3, CandlestickChart, Layers, Activity,
+  Shield, Zap, Crosshair, Globe2,
 } from 'lucide-react';
 import { useTheme } from '../context/ThemeContext';
 import { MountAlgoLogo } from './MountAlgoLogo';
@@ -13,658 +10,135 @@ interface LandingPageProps {
   onEnterTerminal: () => void;
 }
 
-function hexToRgbTuple(hex: string, fallback = [81, 52, 255]): [number, number, number] {
-  if (!hex) return fallback as [number, number, number];
+function hexToRgb(hex: string, fallback: [number, number, number]): [number, number, number] {
+  if (!hex) return fallback;
   let c = hex.replace('#', '');
   if (c.length === 3) c = c.split('').map(x => x + x).join('');
-  if (c.length !== 6) return fallback as [number, number, number];
-  const num = parseInt(c, 16);
-  return [(num >> 16) & 255, (num >> 8) & 255, num & 255];
+  if (c.length !== 6) return fallback;
+  const n = parseInt(c, 16);
+  if (Number.isNaN(n)) return fallback;
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
 }
 
-function getThemeDarkGradient(bullHex: string, bearHex?: string) {
-  const [r, g, b] = hexToRgbTuple(bullHex, [81, 52, 255]);
-  const [r2, g2, b2] = bearHex ? hexToRgbTuple(bearHex, [23, 156, 116]) : [20, 24, 38];
-  return {
-    background: `linear-gradient(135deg, rgba(${r}, ${g}, ${b}, 0.85) 0%, rgba(${r2}, ${g2}, ${b2}, 0.45) 55%, rgba(6, 8, 16, 0.96) 100%)`,
-    boxShadow: `0 8px 28px -4px rgba(${r}, ${g}, ${b}, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.25)`,
-  };
-}
+/* ─── brand wordmark: identical treatment to the splash screen ────────── */
 
-/* ───── Flash / Light Streak Background ───── */
-function FuturisticBackground() {
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  const { palette } = useTheme();
-
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-    let raf: number;
-    let t = 0;
-    let destroyed = false;
-
-    const [bullR, bullG, bullB] = hexToRgbTuple(palette.bull, [81, 52, 255]);
-    const [bearR, bearG, bearB] = hexToRgbTuple(palette.bear, [23, 156, 116]);
-    const [pocR, pocG, pocB] = hexToRgbTuple(palette.poc, [255, 255, 255]);
-    const [bgR, bgG, bgB] = hexToRgbTuple(palette.dark, [3, 4, 8]);
-
-    const BULL = `${bullR},${bullG},${bullB}`;
-    const BEAR = `${bearR},${bearG},${bearB}`;
-    const POC = `${pocR},${pocG},${pocB}`;
-
-    // --- Flash streaks ---
-    interface Streak {
-      x: number; y: number;
-      len: number; maxLen: number;
-      angle: number; speed: number;
-      r: string; alpha: number; maxAlpha: number;
-      width: number; born: number; life: number;
-    }
-    const streaks: Streak[] = [];
-    const MAX_STREAKS = 35;
-
-    const spawnStreak = (w: number, h: number) => {
-      const rand = Math.random();
-      const color = rand > 0.55 ? BULL : rand > 0.2 ? BEAR : POC;
-      const angle = (Math.random() - 0.5) * 0.6;
-      const speed = Math.random() * 4 + 2;
-      streaks.push({
-        x: Math.random() * w,
-        y: Math.random() * h,
-        len: 0, maxLen: Math.random() * 300 + 100,
-        angle, speed,
-        r: color, alpha: 0, maxAlpha: Math.random() * 0.3 + 0.1,
-        width: Math.random() * 2.5 + 0.8,
-        born: t, life: Math.random() * 100 + 50,
-      });
-    };
-
-    // --- Ambient orbs ---
-    interface Orb {
-      x: number; y: number; r: string; radius: number;
-      vx: number; vy: number; alpha: number; pulse: number;
-    }
-    const orbs: Orb[] = [];
-    const ORB_COUNT = 7;
-
-    const initOrbs = (w: number, h: number) => {
-      orbs.length = 0;
-      for (let i = 0; i < ORB_COUNT; i++) {
-        const rand = Math.random();
-        const color = rand > 0.5 ? BULL : rand > 0.2 ? BEAR : POC;
-        orbs.push({
-          x: Math.random() * w, y: Math.random() * h,
-          r: color,
-          radius: Math.random() * 150 + 80,
-          vx: (Math.random() - 0.5) * 0.4,
-          vy: (Math.random() - 0.5) * 0.3,
-          alpha: Math.random() * 0.08 + 0.03,
-          pulse: Math.random() * 6.28,
-        });
-      }
-    };
-
-    const resize = () => {
-      if (destroyed) return;
-      canvas.width = window.innerWidth;
-      canvas.height = window.innerHeight;
-      initOrbs(canvas.width, canvas.height);
-    };
-    resize();
-    window.addEventListener('resize', resize);
-
-    const draw = () => {
-      if (destroyed) return;
-      const w = canvas.width;
-      const h = canvas.height;
-      if (w < 1 || h < 1) { raf = requestAnimationFrame(draw); return; }
-
-      // Clear with active background color with subtle theme radial glow
-      ctx.globalAlpha = 1;
-      ctx.clearRect(0, 0, w, h);
-
-      // Deep theme-tinted canvas background
-      const bgGrad = ctx.createRadialGradient(w * 0.5, 0, 10, w * 0.5, h * 0.5, Math.max(w, h));
-      bgGrad.addColorStop(0, `rgba(${bullR},${bullG},${bullB},0.08)`);
-      bgGrad.addColorStop(0.4, `rgba(${bgR},${bgG},${bgB},0.98)`);
-      bgGrad.addColorStop(1, `rgba(${bgR},${bgG},${bgB},1)`);
-      ctx.fillStyle = bgGrad;
-      ctx.fillRect(0, 0, w, h);
-
-      // Spawn new streaks
-      if (streaks.length < MAX_STREAKS && Math.random() < 0.2) {
-        spawnStreak(w, h);
-      }
-
-      // Draw & update streaks
-      try {
-        ctx.save();
-        for (let i = streaks.length - 1; i >= 0; i--) {
-          const s = streaks[i];
-          const age = t - s.born;
-          if (age > s.life) { streaks.splice(i, 1); continue; }
-          // Move
-          s.x += Math.cos(s.angle) * s.speed;
-          s.y += Math.sin(s.angle) * s.speed * 0.3;
-          // Grow then fade
-          const lifeRatio = age / s.life;
-          if (lifeRatio < 0.3) {
-            s.len = (lifeRatio / 0.3) * s.maxLen;
-            s.alpha = (lifeRatio / 0.3) * s.maxAlpha;
-          } else if (lifeRatio > 0.6) {
-            s.alpha = ((1 - lifeRatio) / 0.4) * s.maxAlpha;
-          }
-          // Draw streak as gradient line
-          const ex = s.x + Math.cos(s.angle) * s.len;
-          const ey = s.y + Math.sin(s.angle) * s.len * 0.3;
-          const grad = ctx.createLinearGradient(s.x, s.y, ex, ey);
-          grad.addColorStop(0, `rgba(${s.r},0)`);
-          grad.addColorStop(0.3, `rgba(${s.r},${s.alpha})`);
-          grad.addColorStop(0.7, `rgba(${s.r},${s.alpha * 0.6})`);
-          grad.addColorStop(1, `rgba(${s.r},0)`);
-          ctx.strokeStyle = grad;
-          ctx.lineWidth = s.width;
-          ctx.globalAlpha = 1;
-          ctx.beginPath();
-          ctx.moveTo(s.x, s.y);
-          ctx.lineTo(ex, ey);
-          ctx.stroke();
-        }
-        ctx.restore();
-      } catch (_) { /* safe */ }
-
-      // Draw ambient orbs (slow-moving glowing blobs)
-      try {
-        ctx.save();
-        for (const o of orbs) {
-          o.x += o.vx; o.y += o.vy;
-          o.pulse += 0.015;
-          if (o.x < -o.radius) o.x = w + o.radius;
-          if (o.x > w + o.radius) o.x = -o.radius;
-          if (o.y < -o.radius) o.y = h + o.radius;
-          if (o.y > h + o.radius) o.y = -o.radius;
-          const a = o.alpha + Math.sin(o.pulse) * 0.015;
-          if (!isFinite(o.x) || !isFinite(o.y) || !isFinite(o.radius) || o.radius <= 0) continue;
-          const grad = ctx.createRadialGradient(o.x, o.y, 0, o.x, o.y, o.radius);
-          grad.addColorStop(0, `rgba(${o.r},${Math.max(0, a)})`);
-          grad.addColorStop(0.5, `rgba(${o.r},${Math.max(0, a * 0.45)})`);
-          grad.addColorStop(1, `rgba(${o.r},0)`);
-          ctx.fillStyle = grad;
-          ctx.globalAlpha = 1;
-          ctx.fillRect(o.x - o.radius, o.y - o.radius, o.radius * 2, o.radius * 2);
-        }
-        ctx.restore();
-      } catch (_) { /* safe */ }
-
-      // Horizontal flash sweep
-      try {
-        ctx.save();
-        const sweepProgress = (t * 0.008) % 1;
-        const sweepX = sweepProgress * (w + 400) - 200;
-        const sweepGrad = ctx.createLinearGradient(sweepX - 200, 0, sweepX + 200, 0);
-        sweepGrad.addColorStop(0, `rgba(${BULL},0)`);
-        sweepGrad.addColorStop(0.4, `rgba(${BULL},0.04)`);
-        sweepGrad.addColorStop(0.5, `rgba(${BULL},0.08)`);
-        sweepGrad.addColorStop(0.6, `rgba(${BULL},0.04)`);
-        sweepGrad.addColorStop(1, `rgba(${BULL},0)`);
-        ctx.fillStyle = sweepGrad;
-        ctx.globalAlpha = 1;
-        ctx.fillRect(sweepX - 200, 0, 400, h);
-        ctx.restore();
-      } catch (_) { /* safe */ }
-
-      t++;
-      raf = requestAnimationFrame(draw);
-    };
-
-    const handleVisibilityChange = () => {
-      if (document.hidden) {
-        cancelAnimationFrame(raf);
-      } else if (!destroyed) {
-        raf = requestAnimationFrame(draw);
-      }
-    };
-
-    document.addEventListener('visibilitychange', handleVisibilityChange);
-    draw();
-
-    return () => {
-      destroyed = true;
-      cancelAnimationFrame(raf);
-      window.removeEventListener('resize', resize);
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
-    };
-  }, [palette]);
-
+function Wordmark({ className = '' }: { className?: string }) {
   return (
-    <canvas
-      ref={canvasRef}
-      className="absolute inset-0 w-full h-full pointer-events-none"
-      style={{ opacity: 0.95, willChange: 'transform, opacity', contain: 'paint' }}
-    />
-  );
-}
-/* ───── live ticker strip ───── */
-const tickers = [
-  { symbol: 'BTCUSDT', price: '112,847.32', change: '+2.41%', up: true },
-  { symbol: 'ETHUSDT', price: '4,312.88', change: '+1.87%', up: true },
-  { symbol: 'SOLUSDT', price: '218.54', change: '-0.93%', up: false },
-  { symbol: 'EURUSD', price: '1.1142', change: '+0.12%', up: true },
-  { symbol: 'XAUUSD', price: '3,408.60', change: '+0.67%', up: true },
-  { symbol: 'NAS100', price: '24,105.50', change: '+1.15%', up: true },
-  { symbol: 'BTCUSDT', price: '112,847.32', change: '+2.41%', up: true },
-  { symbol: 'ETHUSDT', price: '4,312.88', change: '+1.87%', up: true },
-  { symbol: 'SOLUSDT', price: '218.54', change: '-0.93%', up: false },
-  { symbol: 'EURUSD', price: '1.1142', change: '+0.12%', up: true },
-];
-
-function TickerStrip() {
-  const { palette } = useTheme();
-  return (
-    <div className="w-full overflow-hidden border-b border-white/[0.08] bg-[#020308]/80 backdrop-blur-md">
-      <div className="flex animate-ticker-strip whitespace-nowrap py-1.5 sm:py-2">
-        {tickers.map((t, i) => (
-          <span key={i} className="inline-flex items-center gap-1.5 sm:gap-2 px-3 sm:px-5 text-[10px] sm:text-[11px] font-mono font-medium">
-            <span className="text-zinc-400 font-bold">{t.symbol}</span>
-            <span className="text-white font-semibold">{t.price}</span>
-            <span style={{ color: t.up ? palette.bull : palette.bear }}>{t.change}</span>
-          </span>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-/* ───── metrics ───── */
-const metrics = [
-  { value: '50+', label: 'Drawing Tools', icon: Crosshair },
-  { value: '20+', label: 'Indicators', icon: BarChart3 },
-  { value: '<5ms', label: 'Execution', icon: Zap },
-  { value: '24/7', label: 'Live Markets', icon: Globe2 },
-];
-
-/* ───── main landing page ───── */
-export default function LandingPage({ onEnterTerminal }: LandingPageProps) {
-  const { palette } = useTheme();
-  const [showContent, setShowContent] = useState(false);
-  const themeDarkGradient = getThemeDarkGradient(palette.bull, palette.bear);
-
-  useEffect(() => {
-    const t = setTimeout(() => setShowContent(true), 300);
-    return () => clearTimeout(t);
-  }, []);
-
-  const features = [
-    {
-      icon: CandlestickChart,
-      title: 'Multi-Timeframe Charts',
-      desc: 'Advanced candlestick, footprint, and order flow visualization with 20+ built-in indicators.',
-      color: palette.bull,
-    },
-    {
-      icon: Layers,
-      title: 'Pro Drawing Suite',
-      desc: '30+ institutional-grade drawing tools — trendlines, fibonacci, Elliott Wave, and pattern recognition.',
-      color: palette.bear,
-    },
-    {
-      icon: LayoutDashboard,
-      title: 'Multi-Chart Workspace',
-      desc: 'Split, tile, and rearrange chart panels with customizable workspace presets.',
-      color: palette.poc,
-    },
-    {
-      icon: Activity,
-      title: 'Order Flow Analytics',
-      desc: 'Footprint charts, delta analysis, cumulative volume delta, and DOM depth ladder.',
-      color: palette.bull,
-    },
-    {
-      icon: Shield,
-      title: 'Risk Management',
-      desc: 'Auto break-even, trailing stops, multi-TP brackets, and position sizing calculator.',
-      color: palette.bear,
-    },
-    {
-      icon: Zap,
-      title: 'Hotkey Execution',
-      desc: 'Lightning-fast trade execution with customizable keyboard shortcuts for scalping.',
-      color: palette.poc,
-    },
-  ];
-
-  return (
-    <div 
-      className="fixed inset-0 z-[100000] flex flex-col bg-[#030408] text-white overflow-y-auto overflow-x-hidden selection:bg-white/20 selection:text-white transition-colors duration-500"
+    <span
+      className={`font-black italic tracking-wider leading-none animate-text-slash ${className}`}
       style={{
-        backgroundColor: palette.dark ? `${palette.dark}` : '#030408',
+        fontFamily: 'system-ui, -apple-system, sans-serif',
+        color: 'transparent',
+        WebkitBackgroundClip: 'text',
+        backgroundClip: 'text',
       }}
     >
-      {/* ─── Futuristic Animated Background ─── */}
-      <FuturisticBackground />
-
-      {/* ─── Dynamic Ambient Glowing Halos Synchronized with Active Theme ─── */}
-      <div className="absolute inset-0 pointer-events-none overflow-hidden">
-        {/* Top-left Bull Accent Halo */}
-        <div 
-          className="absolute top-[-15%] left-[10%] w-[650px] h-[650px] rounded-full blur-[160px] opacity-40 transition-all duration-700 pointer-events-none" 
-          style={{ backgroundColor: `${palette.bull}35` }}
-        />
-        {/* Bottom-right Bear Accent Halo */}
-        <div 
-          className="absolute bottom-[-10%] right-[10%] w-[600px] h-[600px] rounded-full blur-[160px] opacity-35 transition-all duration-700 pointer-events-none" 
-          style={{ backgroundColor: `${palette.bear}30` }}
-        />
-        {/* Center POC Accent Glow */}
-        <div 
-          className="absolute top-[35%] left-[50%] -translate-x-1/2 -translate-y-1/2 w-[550px] h-[550px] rounded-full blur-[180px] opacity-25 transition-all duration-700 pointer-events-none" 
-          style={{ backgroundColor: `${palette.poc}20` }}
-        />
-        {/* Top Sheen Ambient Gradient */}
-        <div 
-          className="absolute top-0 inset-x-0 h-[450px] pointer-events-none transition-all duration-700 opacity-60"
-          style={{
-            background: `radial-gradient(ellipse 90% 60% at 50% -10%, ${palette.bull}22, transparent 75%)`,
-          }}
-        />
-      </div>
-
-      {/* ─── Ticker Strip ─── */}
-      <TickerStrip />
-
-      {/* ─── Nav (Premium Glassmorphic Header) ─── */}
-      <nav 
-        className="relative z-20 flex items-center justify-between px-4 sm:px-6 lg:px-10 py-3.5 backdrop-blur-3xl border-b transition-colors duration-500"
-        style={{
-          background: 'rgba(10, 15, 30, 0.4)',
-          borderColor: 'rgba(255, 255, 255, 0.08)',
-          boxShadow: `0 8px 32px 0 rgba(0, 0, 0, 0.35), inset 0 1px 0 0 rgba(255, 255, 255, 0.05), 0 1px 0 0 ${palette.bull}15`,
-        }}
-      >
-        <div className="flex items-center gap-2.5 sm:gap-3.5">
-          <MountAlgoLogo size="sm" className="sm:w-8 sm:h-8" />
-          <span className="font-extrabold italic text-base sm:text-lg tracking-wider text-white">
-            MountAlgo
-          </span>
-          <span 
-            className="hidden sm:inline text-[9px] px-2.5 py-0.5 rounded-full font-mono font-bold border border-white/10 bg-white/[0.03] text-zinc-300 uppercase tracking-widest backdrop-blur-md"
-          >
-            Pro Terminal
-          </span>
-        </div>
-        <div className="flex items-center gap-2 sm:gap-3">
-          <span className="hidden md:flex items-center gap-1.5 text-[10px] text-zinc-400 font-mono uppercase tracking-wider">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-            Live Network
-          </span>
-          <button
-            onClick={onEnterTerminal}
-            style={{
-              background: themeDarkGradient.background,
-              boxShadow: themeDarkGradient.boxShadow,
-            }}
-            className="group relative px-4 py-1.5 rounded-xl font-bold text-[10px] tracking-wider uppercase cursor-pointer transition-all duration-300 hover:brightness-125 active:scale-[0.97] text-white border border-white/20 backdrop-blur-md shadow-md"
-          >
-            <span className="relative z-10 flex items-center gap-1.5 font-bold text-white">
-              Enter Terminal
-            </span>
-          </button>
-        </div>
-      </nav>
-
-      {/* ─── Hero ─── */}
-      <section className="relative z-10 flex flex-col items-center justify-center text-center px-4 sm:px-6 pt-12 sm:pt-16 lg:pt-24 pb-8 sm:pb-12">
-        <AnimatePresence>
-          {showContent && (
-            <motion.div
-              initial={{ opacity: 0, y: 30 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.8, ease: [0.16, 1, 0.3, 1] }}
-              className="flex flex-col items-center max-w-3xl"
-            >
-              {/* Badge */}
-              <motion.div
-                initial={{ opacity: 0, scale: 0.95 }}
-                animate={{ opacity: 1, scale: 1 }}
-                transition={{ delay: 0.1, duration: 0.5 }}
-                className="mb-6 sm:mb-8"
-              >
-                <span 
-                  className="inline-flex items-center gap-2 px-3.5 sm:px-4 py-1.5 rounded-full border border-white/10 bg-white/[0.04] backdrop-blur-md text-[9px] sm:text-[10px] font-mono tracking-widest uppercase text-white shadow-sm"
-                >
-                  <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
-                  <span className="text-zinc-400">Institutional-Grade</span>
-                  <span className="text-white font-bold">Trading Terminal</span>
-                </span>
-              </motion.div>
-
-              {/* Headline */}
-              <motion.h1
-                initial={{ opacity: 0, y: 15 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ delay: 0.2, duration: 0.8, ease: [0.16, 1, 0.3, 1] }}
-                className="text-3xl sm:text-4xl md:text-5xl lg:text-6xl font-extrabold tracking-tight leading-[1.1] mb-4 sm:mb-6 text-white"
-              >
-                <span>Trade with </span>
-                <span className="italic font-black text-white">
-                  Precision
-                </span>
-                <br />
-                <span className="text-zinc-400 text-xl sm:text-2xl md:text-3xl lg:text-4xl font-light">
-                  Footprints • Order Flow • Execution
-                </span>
-              </motion.h1>
-
-              {/* Sub */}
-              <motion.p
-                initial={{ opacity: 0, y: 15 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ delay: 0.35, duration: 0.8 }}
-                className="text-xs sm:text-sm md:text-base text-zinc-400 max-w-lg mb-8 sm:mb-10 leading-relaxed font-normal"
-              >
-                Professional-grade execution engine mapping footprint order books, liquidations, and real-time delta.
-                Designed with meticulous precision for algorithmic & structural traders.
-              </motion.p>
-
-              {/* CTA */}
-              <motion.div
-                initial={{ opacity: 0, y: 15 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ delay: 0.5, duration: 0.8 }}
-                className="flex flex-col sm:flex-row items-center gap-3"
-              >
-                <button
-                  onClick={onEnterTerminal}
-                  style={{
-                    background: themeDarkGradient.background,
-                    boxShadow: themeDarkGradient.boxShadow,
-                  }}
-                  className="group relative px-7 py-3.5 rounded-lg font-extrabold text-[12px] tracking-wider uppercase overflow-hidden cursor-pointer transition-all duration-300 hover:brightness-125 active:scale-[0.98] text-white border border-white/25 backdrop-blur-md shadow-xl"
-                >
-                  <span className="relative z-10 flex items-center gap-2 font-black text-white">
-                    Launch Terminal
-                    <ArrowUpRight size={15} className="text-white group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform" />
-                  </span>
-                </button>
-                <button 
-                  onClick={onEnterTerminal}
-                  className="group flex items-center gap-2 px-6 py-3.5 rounded-lg border border-white/10 bg-white/[0.04] hover:bg-white/[0.09] hover:border-white/25 backdrop-blur-md text-zinc-400 hover:text-white transition-all duration-300 text-[12px] tracking-wider uppercase font-bold cursor-pointer shadow-lg"
-                >
-                  <Monitor size={15} className="text-zinc-400 group-hover:text-white transition-colors" />
-                  View Demo
-                </button>
-              </motion.div>
-
-              {/* Metrics */}
-              <motion.div
-                initial={{ opacity: 0, y: 15 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ delay: 0.65, duration: 0.8 }}
-                className="mt-12 sm:mt-16 grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4 w-full max-w-2xl"
-              >
-                {metrics.map((m, i) => (
-                  <div 
-                    key={i} 
-                    style={{
-                      background: 'rgba(15, 23, 42, 0.25)',
-                      borderColor: 'rgba(255, 255, 255, 0.06)',
-                      boxShadow: '0 8px 32px 0 rgba(0, 0, 0, 0.25), inset 0 1px 0 0 rgba(255, 255, 255, 0.04)'
-                    }}
-                    className="group flex flex-col items-center gap-2 p-4 rounded-2xl border backdrop-blur-xl hover:border-white/15 hover:bg-white/[0.04] transition-all duration-300"
-                  >
-                    <m.icon size={15} className="text-zinc-400 group-hover:text-white transition-colors mb-0.5" />
-                    <span className="text-base sm:text-lg font-black tracking-tight text-white">{m.value}</span>
-                    <span className="text-[9px] text-zinc-400 font-mono uppercase tracking-widest text-center">{m.label}</span>
-                  </div>
-                ))}
-              </motion.div>
-            </motion.div>
-          )}
-        </AnimatePresence>
-
-        {/* Scroll hint */}
-        <motion.div
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          transition={{ delay: 1.5, duration: 1 }}
-          className="mt-12 sm:mt-16 flex flex-col items-center gap-2"
-        >
-          <span className="text-[10px] text-zinc-500 font-mono uppercase tracking-widest">Scroll to explore</span>
-          <ChevronDown size={16} className="text-zinc-500 animate-bounce" />
-        </motion.div>
-      </section>
-
-      {/* ─── Features Grid ─── */}
-      <section className="relative z-10 px-4 sm:px-6 lg:px-10 py-16 sm:py-20">
-        <div className="max-w-5xl mx-auto">
-          <div className="text-center mb-12 sm:mb-16">
-            <span className="inline-flex items-center gap-1.5 text-[10px] sm:text-[11px] font-mono tracking-wider uppercase mb-3 text-zinc-400">
-              <Sparkles size={13} className="text-white" />
-              Terminal Features
-            </span>
-            <h2 className="text-2xl sm:text-3xl md:text-4xl font-black tracking-tight text-white mb-3">
-              Everything you need to trade
-            </h2>
-            <p className="text-sm sm:text-base text-zinc-400 max-w-lg mx-auto">
-              A complete trading ecosystem designed for professional traders who need speed, precision, and deep market insight.
-            </p>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5 sm:gap-4">
-            {features.map((f, i) => (
-              <motion.div
-                key={i}
-                initial={{ opacity: 0, y: 15 }}
-                whileInView={{ opacity: 1, y: 0 }}
-                viewport={{ once: true, margin: '-50px' }}
-                transition={{ delay: i * 0.05, duration: 0.6 }}
-                style={{
-                  boxShadow: '0 8px 32px 0 rgba(0, 0, 0, 0.35), inset 0 1px 0 0 rgba(255, 255, 255, 0.05)',
-                  background: 'rgba(15, 23, 42, 0.2)',
-                  borderColor: 'rgba(255, 255, 255, 0.06)'
-                }}
-                className="group p-5 sm:p-6 rounded-2xl border hover:bg-slate-900/40 hover:border-white/15 transition-all duration-300 backdrop-blur-2xl hover:shadow-[0_12px_40px_rgba(0,0,0,0.65)]"
-              >
-                <div
-                  className="w-10 h-10 rounded-xl flex items-center justify-center mb-4 transition-transform group-hover:scale-105 border border-white/10 bg-white/[0.03] text-white shadow-inner"
-                  style={{
-                    boxShadow: `0 4px 16px -2px ${f.color}35`,
-                  }}
-                >
-                  <f.icon size={18} style={{ color: f.color }} />
-                </div>
-                <h3 className="text-sm sm:text-base font-bold text-white mb-2">{f.title}</h3>
-                <p className="text-xs sm:text-[13px] text-zinc-400 leading-relaxed font-normal">{f.desc}</p>
-              </motion.div>
-            ))}
-          </div>
-        </div>
-      </section>
-
-      {/* ─── Chart Preview ─── */}
-      <section className="relative z-10 px-4 sm:px-6 lg:px-10 py-12 sm:py-16">
-        <div className="max-w-5xl mx-auto">
-          <div className="text-center mb-8 sm:mb-10">
-            <span className="inline-flex items-center gap-1.5 text-[10px] sm:text-[11px] font-mono tracking-wider uppercase mb-3 text-zinc-400">
-              <CandlestickChart size={13} style={{ color: palette.bull }} />
-              Visualizations
-            </span>
-            <h2 className="text-2xl sm:text-3xl font-black tracking-tight text-white mb-2">
-              See the market differently
-            </h2>
-            <p className="text-sm text-zinc-400 max-w-md mx-auto">
-              Footprint charts, order flow, and institutional-grade analytics at your fingertips.
-            </p>
-          </div>
-
-          <div 
-            className="group relative rounded-2xl overflow-hidden aspect-[16/9] sm:aspect-[2/1] border border-white/[0.12] bg-[#04060c]/90 backdrop-blur-2xl transition-all duration-500"
-            style={{
-              boxShadow: `0 20px 60px -10px ${palette.bull}25, 0 8px 30px rgba(0,0,0,0.8), 0 0 0 1px rgba(255,255,255,0.08)`,
-            }}
-          >
-            <div className="relative z-10 w-full h-full">
-              <ChartPreview />
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* ─── Final CTA ─── */}
-      <section className="relative z-10 px-4 sm:px-6 lg:px-10 py-16 sm:py-24">
-        <div className="max-w-2xl mx-auto text-center">
-          <motion.div
-            initial={{ opacity: 0, y: 15 }}
-            whileInView={{ opacity: 1, y: 0 }}
-            viewport={{ once: true }}
-            transition={{ duration: 0.8 }}
-          >
-            <h2 className="text-2xl sm:text-3xl md:text-4xl font-black tracking-tight text-white mb-4">
-              Ready to trade?
-            </h2>
-            <p className="text-xs sm:text-sm text-zinc-400 mb-8 max-w-md mx-auto leading-relaxed">
-              Join elite traders who demand institutional-grade order flow analytics. Launch instantly.
-            </p>
-            <button
-              onClick={onEnterTerminal}
-              style={{
-                background: themeDarkGradient.background,
-                boxShadow: themeDarkGradient.boxShadow,
-              }}
-              className="group relative px-7 py-3.5 rounded-lg font-extrabold text-[12px] tracking-wider uppercase overflow-hidden cursor-pointer transition-all duration-300 hover:brightness-125 active:scale-[0.98] text-white border border-white/25 backdrop-blur-md shadow-2xl"
-            >
-              <span className="relative z-10 flex items-center gap-2 font-black text-white">
-                Enter Terminal
-                <ArrowUpRight size={15} className="text-white group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform" />
-              </span>
-            </button>
-          </motion.div>
-        </div>
-      </section>
-
-      {/* ─── Footer ─── */}
-      <footer className="relative z-10 border-t border-white/[0.08] bg-[#020409]/85 backdrop-blur-xl px-4 sm:px-6 lg:px-10 py-6 sm:py-8">
-        <div className="max-w-5xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-3 text-[10px] sm:text-[11px] text-zinc-400 font-mono">
-          <span>© 2025 MountAlgo. All rights reserved.</span>
-          <div className="flex items-center gap-4">
-            <span className="flex items-center gap-1.5 text-zinc-400">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-              v2.0 Pro Terminal
-            </span>
-            <span className="flex items-center gap-1.5 text-zinc-400">
-              <Wifi size={11} className="text-zinc-400" />
-              Real-time
-            </span>
-          </div>
-        </div>
-      </footer>
-    </div>
+      𝙈𝙤𝙪𝙣𝙩𝘼𝙡𝙜𝙤
+    </span>
   );
 }
 
-/* ───── Liquidation Heatmap + Footprint Chart Preview ───── */
+/* ─── shared primitives (flat, hairline, no glow) ─────────────────────── */
+
+function Kicker({ children, color }: { children: React.ReactNode; color?: string }) {
+  return (
+    <span
+      className="block text-[11px] font-medium uppercase tracking-[0.18em]"
+      style={{ color: color ?? 'rgba(255,255,255,0.4)' }}
+    >
+      {children}
+    </span>
+  );
+}
+
+function rgbaOf(hex: string, a: number): string {
+  const [r, g, b] = hexToRgb(hex, [255, 255, 255]);
+  return `rgba(${r},${g},${b},${a})`;
+}
+
+/* dark surface, white text, drifting gradient border + light bloom */
+
+function PrimaryButton({
+  children,
+  onClick,
+  accent,
+  counter,
+  pale,
+  surface,
+}: {
+  children: React.ReactNode;
+  onClick: () => void;
+  accent: string;
+  counter: string;
+  pale: string;
+  surface: string;
+}) {
+  return (
+    <span className="group relative inline-flex align-middle">
+      {/* soft light bloom around the button */}
+      <span
+        aria-hidden
+        className="pointer-events-none absolute -inset-2 rounded-xl blur-[10px] opacity-60 transition-opacity duration-300 group-hover:opacity-100"
+        style={{ background: `radial-gradient(58% 58% at 50% 50%, ${rgbaOf(accent, 0.55)} 0%, transparent 72%)` }}
+      />
+
+      <span
+        className="relative inline-flex rounded-md p-[1.5px] overflow-hidden transition-shadow duration-300"
+        style={{ boxShadow: `0 6px 20px -8px ${rgbaOf(accent, 0.5)}` }}
+      >
+        {/* gradient border, slowly rotating so the colour travels */}
+        <span
+          aria-hidden
+          className="landing-border-spin absolute left-1/2 top-1/2 h-[320%] w-[320%]"
+          style={{
+            background: `conic-gradient(from 0deg, ${accent} 0%, ${pale} 20%, ${counter} 42%, ${accent} 58%, ${pale} 78%, ${counter} 92%, ${accent} 100%)`,
+          }}
+        />
+
+        <button
+          onClick={onClick}
+          className="relative z-10 inline-flex items-center justify-center gap-1.5 h-10 px-4 rounded-[5px] text-[13px] font-semibold text-white overflow-hidden transition-[background-image] duration-300"
+          style={{
+            backgroundColor: surface,
+            backgroundImage: 'linear-gradient(180deg, rgba(255,255,255,0.08) 0%, rgba(255,255,255,0.01) 58%)',
+          }}
+          onMouseEnter={(e) => {
+            e.currentTarget.style.backgroundImage = 'linear-gradient(180deg, rgba(255,255,255,0.14) 0%, rgba(255,255,255,0.03) 58%)';
+          }}
+          onMouseLeave={(e) => {
+            e.currentTarget.style.backgroundImage = 'linear-gradient(180deg, rgba(255,255,255,0.08) 0%, rgba(255,255,255,0.01) 58%)';
+          }}
+        >
+          {/* sweeping sheen highlight */}
+          <span
+            aria-hidden
+            className="landing-sheen pointer-events-none absolute top-0 left-0 h-full w-[42%] -skew-x-12"
+            style={{ background: 'linear-gradient(100deg, transparent 0%, rgba(255,255,255,0.22) 50%, transparent 100%)' }}
+          />
+          <span className="relative">{children}</span>
+          <ArrowUpRight
+            size={14}
+            className="relative translate-y-px transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5"
+          />
+        </button>
+      </span>
+    </span>
+  );
+}
+
+function GhostButton({ children, onClick }: { children: React.ReactNode; onClick: () => void }) {
+  return (
+    <button
+      onClick={onClick}
+      className="inline-flex items-center justify-center h-10 px-4 rounded-md border border-white/15 text-[13px] font-medium text-zinc-300 transition-colors hover:border-white/30 hover:text-white"
+    >
+      {children}
+    </button>
+  );
+}
+
+/* ─── hero chart preview: static, flat, hairline grid ─────────────────── */
+
 function ChartPreview() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const { palette } = useTheme();
@@ -674,275 +148,607 @@ function ChartPreview() {
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
-    let raf: number;
-    let t = 0;
-    let destroyed = false;
 
-    const [BULL_R, BULL_G, BULL_B] = hexToRgbTuple(palette.bull, [81, 52, 255]);
-    const [BEAR_R, BEAR_G, BEAR_B] = hexToRgbTuple(palette.bear, [23, 156, 116]);
-    const [BG_R, BG_G, BG_B] = hexToRgbTuple(palette.dark, [6, 6, 14]);
+    const bull = hexToRgb(palette.bull, [34, 197, 94]);
+    const bear = hexToRgb(palette.bear, [239, 68, 68]);
+    const poc = hexToRgb(palette.poc, [168, 85, 247]);
+    const bullCss = `rgb(${bull[0]},${bull[1]},${bull[2]})`;
+    const bearCss = `rgb(${bear[0]},${bear[1]},${bear[2]})`;
 
-    // Generate footprint data
-    interface FootprintLevel {
-      price: number; buyVol: number; sellVol: number; liqCluster: number;
-    }
-    interface FootprintCandle {
-      o: number; h: number; l: number; c: number;
-      levels: FootprintLevel[];
-    }
+    // deterministic pseudo-random so the preview never flickers
+    let seed = 20260108;
+    const rand = () => {
+      seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+      return seed / 0x7fffffff;
+    };
 
-    const fpCandles: FootprintCandle[] = [];
-    let price = 112500;
-    const LEVEL_STEP = 80;
-    const LEVELS_PER = 8;
-
-    for (let i = 0; i < 40; i++) {
-      const change = (Math.random() - 0.48) * 500;
+    const candles: { o: number; h: number; l: number; c: number }[] = [];
+    let price = 105.2;
+    for (let i = 0; i < 72; i++) {
       const o = price;
-      const c = price + change;
-      const h = Math.max(o, c) + Math.random() * 250;
-      const l = Math.min(o, c) - Math.random() * 250;
-      const levels: FootprintLevel[] = [];
-      const lowLevel = Math.floor(l / LEVEL_STEP) * LEVEL_STEP;
-      for (let j = 0; j < LEVELS_PER; j++) {
-        const lvPrice = lowLevel + j * LEVEL_STEP;
-        const isNearPOC = Math.abs(lvPrice - (o + c) / 2) < LEVEL_STEP * 2;
-        const buyVol = Math.floor(Math.random() * 80 + (isNearPOC ? 40 : 5));
-        const sellVol = Math.floor(Math.random() * 80 + (isNearPOC ? 40 : 5));
-        const liqCluster = Math.random() * (isNearPOC ? 120 : 30);
-        levels.push({ price: lvPrice, buyVol, sellVol, liqCluster });
-      }
-      fpCandles.push({ o, h, l, c, levels });
+      const drift = (rand() - 0.47) * 0.32;
+      const c = Math.max(100, o + drift);
+      const h = Math.max(o, c) + rand() * 0.16;
+      const l = Math.min(o, c) - rand() * 0.16;
+      candles.push({ o, h, l, c });
       price = c;
     }
 
-    const resize = () => {
-      if (destroyed) return;
-      const rect = canvas.parentElement?.getBoundingClientRect();
-      if (rect) {
-        canvas.width = rect.width * window.devicePixelRatio;
-        canvas.height = rect.height * window.devicePixelRatio;
-        ctx.setTransform(window.devicePixelRatio, 0, 0, window.devicePixelRatio, 0, 0);
-      }
-    };
-    resize();
+    let min = Infinity;
+    let max = -Infinity;
+    candles.forEach((c) => { if (c.l < min) min = c.l; if (c.h > max) max = c.h; });
+    const pad = (max - min) * 0.08;
 
-    const ro = new ResizeObserver(resize);
-    if (canvas.parentElement) ro.observe(canvas.parentElement);
-
-    const draw = () => {
-      if (destroyed) return;
+    const render = () => {
+      const parent = canvas.parentElement;
+      if (!parent) return;
       const dpr = window.devicePixelRatio || 1;
-      const w = canvas.width / dpr;
-      const h = canvas.height / dpr;
-      if (w < 1 || h < 1) { raf = requestAnimationFrame(draw); return; }
-
+      const w = parent.clientWidth;
+      const h = parent.clientHeight;
+      if (w < 10 || h < 10) return;
+      canvas.width = w * dpr;
+      canvas.height = h * dpr;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, w, h);
-      
-      // Dynamic thematic radial gradient background
-      const bgGrad = ctx.createRadialGradient(w / 2, h / 2, 10, w / 2, h / 2, Math.max(w, h) * 0.9);
-      bgGrad.addColorStop(0, `rgba(${BG_R + 10},${BG_G + 12},${BG_B + 20}, 1)`);
-      bgGrad.addColorStop(0.6, `rgb(${BG_R},${BG_G},${BG_B})`);
-      bgGrad.addColorStop(1, `rgba(${Math.max(0, BG_R - 4)},${Math.max(0, BG_G - 4)},${Math.max(0, BG_B - 4)}, 1)`);
-      ctx.fillStyle = bgGrad;
-      ctx.fillRect(0, 0, w, h);
 
-      // Ambient theme auras
-      const bullAura = ctx.createRadialGradient(w * 0.2, h * 0.2, 0, w * 0.2, h * 0.2, Math.max(w, h) * 0.6);
-      bullAura.addColorStop(0, `rgba(${BULL_R},${BULL_G},${BULL_B},0.08)`);
-      bullAura.addColorStop(1, 'transparent');
-      ctx.fillStyle = bullAura;
-      ctx.fillRect(0, 0, w, h);
+      const axisW = 52;
+      const plotW = w - axisW;
+      const top = 16;
+      const bottom = h - 22;
+      const plotH = bottom - top;
+      const lo = min - pad;
+      const hi = max + pad;
+      const toY = (p: number) => top + ((hi - p) / (hi - lo)) * plotH;
 
-      const bearAura = ctx.createRadialGradient(w * 0.8, h * 0.8, 0, w * 0.8, h * 0.8, Math.max(w, h) * 0.6);
-      bearAura.addColorStop(0, `rgba(${BEAR_R},${BEAR_G},${BEAR_B},0.06)`);
-      bearAura.addColorStop(1, 'transparent');
-      ctx.fillStyle = bearAura;
-      ctx.fillRect(0, 0, w, h);
+      // hairline grid + price axis labels
+      ctx.font = '10px ui-monospace, SFMono-Regular, Menlo, monospace';
+      ctx.textBaseline = 'middle';
+      for (let i = 0; i <= 5; i++) {
+        const y = top + (plotH / 5) * i;
+        const p = hi - ((hi - lo) / 5) * i;
+        ctx.strokeStyle = 'rgba(255,255,255,0.055)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(0, Math.round(y) + 0.5);
+        ctx.lineTo(plotW, Math.round(y) + 0.5);
+        ctx.stroke();
+        ctx.fillStyle = 'rgba(255,255,255,0.35)';
+        ctx.textAlign = 'left';
+        ctx.fillText(p.toFixed(2), plotW + 8, y);
+      }
 
-      // Subtle theme-tinted grid
-      try {
-        ctx.strokeStyle = `rgba(${BULL_R},${BULL_G},${BULL_B},0.035)`;
-        ctx.lineWidth = 0.5;
-        for (let y = 0; y < h; y += 30) {
-          ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
-        }
-        for (let x = 0; x < w; x += 30) {
-          ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke();
-        }
-      } catch (_) { /* safe */ }
+      // volume profile on the right edge of the plot
+      const buckets = 44;
+      const bucketVol = new Array(buckets).fill(0);
+      const bucketBuy = new Array(buckets).fill(0);
+      const step = (hi - lo) / buckets;
+      candles.forEach((c) => {
+        const b = Math.min(buckets - 1, Math.max(0, Math.floor((c.c - lo) / step)));
+        const vol = Math.abs(c.c - c.o) + 0.02;
+        bucketVol[b] += vol;
+        if (c.c >= c.o) bucketBuy[b] += vol;
+      });
+      const maxVol = Math.max(...bucketVol, 0.001);
+      let pocIdx = 0;
+      bucketVol.forEach((v, i) => { if (v > bucketVol[pocIdx]) pocIdx = i; });
+      const profileW = Math.max(48, plotW * 0.16);
 
-      // Price scaling
-      const margin = 30;
-      const chartH = h - margin * 2;
-      let allMin = Infinity, allMax = -Infinity;
-      fpCandles.forEach(c => { if (c.l < allMin) allMin = c.l; if (c.h > allMax) allMax = c.h; });
-      if (allMin === Infinity) allMin = 0;
-      if (allMax === -Infinity) allMax = 100;
-      const range = Math.max(allMax - allMin, 100);
-      const padRange = range * 1.1;
-      const toY = (p: number) => margin + (allMax + (padRange - range) / 2 - p) * (chartH / padRange);
-      const candleW = 16;
-      const spacing = 24;
-      const totalW = fpCandles.length * spacing;
-      const offsetX = Math.max(0, (w - totalW) / 2);
-
-      // --- Layer 1: Liquidation Heatmap ---
-      try {
-        fpCandles.forEach((fc, ci) => {
-          const x = offsetX + ci * spacing;
-          fc.levels.forEach(lv => {
-            const y = toY(lv.price);
-            const intensity = lv.liqCluster / 120;
-            if (intensity > 0.1 && isFinite(x) && isFinite(y)) {
-              const grad = ctx.createRadialGradient(x + candleW / 2, y, 0, x + candleW / 2, y, 20);
-              grad.addColorStop(0, `rgba(255,100,50,${intensity * 0.12})`);
-              grad.addColorStop(0.5, `rgba(255,60,30,${intensity * 0.06})`);
-              grad.addColorStop(1, 'rgba(255,60,30,0)');
-              ctx.fillStyle = grad;
-              ctx.globalAlpha = 1;
-              ctx.fillRect(x - 8, y - 12, candleW + 16, 24);
-            }
-          });
-        });
-        ctx.globalAlpha = 1;
-      } catch (_) { /* safe */ }
-
-      // --- Layer 2: Footprint bars ---
-      try {
-        fpCandles.forEach((fc, ci) => {
-          const x = offsetX + ci * spacing;
-          const maxVol = Math.max(...fc.levels.map(l => Math.max(l.buyVol, l.sellVol)), 1);
-          const barMaxW = (spacing - 4) / 2;
-
-          fc.levels.forEach(lv => {
-            const y = toY(lv.price);
-            const buyW = (lv.buyVol / maxVol) * barMaxW;
-            const sellW = (lv.sellVol / maxVol) * barMaxW;
-            const midX = x + candleW / 2;
-
-            // Buy bar
-            ctx.globalAlpha = 0.6 + (lv.buyVol / maxVol) * 0.4;
-            ctx.fillStyle = `rgb(${BULL_R},${BULL_G},${BULL_B})`;
-            ctx.fillRect(midX - buyW, y - 2.5, buyW, 5);
-
-            // Sell bar
-            ctx.globalAlpha = 0.6 + (lv.sellVol / maxVol) * 0.4;
-            ctx.fillStyle = `rgb(${BEAR_R},${BEAR_G},${BEAR_B})`;
-            ctx.fillRect(midX, y - 2.5, sellW, 5);
-          });
-        });
-        ctx.globalAlpha = 1;
-      } catch (_) { /* safe */ }
-
-      // --- Layer 3: Outline candles ---
-      try {
-        fpCandles.forEach((fc, ci) => {
-          const x = offsetX + ci * spacing;
-          const yH = toY(fc.h);
-          const yL = toY(fc.l);
-          const yO = toY(fc.o);
-          const yC = toY(fc.c);
-          const bull = fc.c >= fc.o;
-          const r = bull ? BULL_R : BEAR_R;
-          const g = bull ? BULL_G : BEAR_G;
-          const b = bull ? BULL_B : BEAR_B;
-
-          // Wick
-          ctx.strokeStyle = `rgba(${r},${g},${b},0.5)`;
+      for (let i = 0; i < buckets; i++) {
+        const y = top + plotH - (i + 1) * (plotH / buckets);
+        const barH = plotH / buckets - 1;
+        if (barH <= 0) continue;
+        const ratio = bucketVol[i] / maxVol;
+        const wBar = ratio * profileW;
+        const buyShare = bucketVol[i] > 0 ? bucketBuy[i] / bucketVol[i] : 0;
+        const isPoc = i === pocIdx;
+        ctx.fillStyle = bullCss;
+        ctx.globalAlpha = isPoc ? 0.9 : 0.45;
+        ctx.fillRect(plotW - wBar, y, wBar * buyShare, barH);
+        ctx.fillStyle = bearCss;
+        ctx.globalAlpha = isPoc ? 0.9 : 0.45;
+        ctx.fillRect(plotW - wBar + wBar * buyShare, y, wBar * (1 - buyShare), barH);
+        if (isPoc) {
+          ctx.globalAlpha = 1;
+          ctx.strokeStyle = `rgba(${poc[0]},${poc[1]},${poc[2]},0.9)`;
           ctx.lineWidth = 1;
-          ctx.beginPath();
-          ctx.moveTo(x + candleW / 2, yH);
-          ctx.lineTo(x + candleW / 2, yL);
-          ctx.stroke();
-
-          // Body outline
-          const bodyTop = Math.min(yO, yC);
-          const bodyH = Math.max(Math.abs(yO - yC), 2);
-          ctx.strokeStyle = `rgb(${r},${g},${b})`;
-          ctx.lineWidth = 1.2;
-          ctx.strokeRect(x, bodyTop, candleW, bodyH);
-
-          // Fill body translucent
-          ctx.fillStyle = `rgba(${r},${g},${b},0.15)`;
-          ctx.fillRect(x, bodyTop, candleW, bodyH);
-        });
-      } catch (_) { /* safe */ }
-
-      // --- Layer 4: POC line ---
-      try {
-        let pocPrice = 0;
-        let pocVol = 0;
-        fpCandles.forEach(fc => {
-          fc.levels.forEach(lv => {
-            const totalVol = lv.buyVol + lv.sellVol;
-            if (totalVol > pocVol) { pocVol = totalVol; pocPrice = lv.price; }
-          });
-        });
-        if (pocPrice > 0) {
-          const pocY = toY(pocPrice);
-          ctx.strokeStyle = 'rgba(255,255,255,0.2)';
-          ctx.lineWidth = 0.8;
-          ctx.setLineDash([3, 3]);
-          ctx.beginPath(); ctx.moveTo(0, pocY); ctx.lineTo(w, pocY); ctx.stroke();
-          ctx.setLineDash([]);
-          ctx.fillStyle = 'rgba(255,255,255,0.5)';
-          ctx.font = '8px monospace';
-          ctx.textAlign = 'left';
-          ctx.fillText('POC', 4, pocY - 4);
+          ctx.strokeRect(plotW - wBar, y + 0.5, wBar, Math.max(1, barH - 1));
         }
-      } catch (_) { /* safe */ }
+      }
+      ctx.globalAlpha = 1;
 
-      // --- Layer 5: Price label ---
-      try {
-        const last = fpCandles[fpCandles.length - 1];
-        if (last) {
-          const py = toY(last.c);
-          ctx.fillStyle = `rgb(${BULL_R},${BULL_G},${BULL_B})`;
-          ctx.fillRect(w - 68, py - 8, 64, 16);
-          ctx.fillStyle = '#ffffff';
-          ctx.font = '9px monospace';
-          ctx.textAlign = 'right';
-          ctx.fillText((112847 + last.c * 10).toFixed(2), w - 8, py + 3);
-        }
-      } catch (_) { /* safe */ }
+      // candles
+      const slot = plotW / candles.length;
+      const bodyW = Math.max(2, slot * 0.62);
+      candles.forEach((c, i) => {
+        const x = i * slot + slot / 2;
+        const up = c.c >= c.o;
+        const color = up ? bullCss : bearCss;
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(Math.round(x) + 0.5, toY(c.h));
+        ctx.lineTo(Math.round(x) + 0.5, toY(c.l));
+        ctx.stroke();
 
-      // --- Layer 6: Animated liquidation cascade ---
-      try {
-        for (let i = 0; i < 8; i++) {
-          const ci = Math.floor((t * 0.3 + i * 5) % fpCandles.length);
-          const fc = fpCandles[ci];
-          if (!fc || fc.levels.length === 0) continue;
-          const hiLiqLevels = fc.levels.filter(l => l.liqCluster > 60);
-          if (hiLiqLevels.length === 0) continue;
-          const lv = hiLiqLevels[i % hiLiqLevels.length];
-          const x = offsetX + ci * spacing + candleW / 2;
-          const baseY = toY(lv.price);
-          const fallOffset = ((t * 1.5 + i * 30) % 40) - 20;
-          const py = baseY + fallOffset;
-          const a = Math.max(0, 1 - Math.abs(fallOffset) / 20) * 0.4;
-          ctx.globalAlpha = a;
-          ctx.fillStyle = `rgb(255,120,60)`;
-          ctx.beginPath();
-          ctx.arc(x, py, 1.5, 0, 6.28);
-          ctx.fill();
-        }
+        const yO = toY(c.o);
+        const yC = toY(c.c);
+        const bodyTop = Math.min(yO, yC);
+        const bodyH = Math.max(1.5, Math.abs(yO - yC));
+        ctx.fillStyle = color;
+        ctx.globalAlpha = up ? 0.9 : 0.85;
+        ctx.fillRect(x - bodyW / 2, bodyTop, bodyW, bodyH);
         ctx.globalAlpha = 1;
-      } catch (_) { /* safe */ }
+      });
 
-      t++;
-      raf = requestAnimationFrame(draw);
+      // last price marker
+      const last = candles[candles.length - 1];
+      const lastY = toY(last.c);
+      ctx.strokeStyle = 'rgba(255,255,255,0.25)';
+      ctx.setLineDash([3, 3]);
+      ctx.beginPath();
+      ctx.moveTo(0, lastY);
+      ctx.lineTo(plotW, lastY);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = bullCss;
+      ctx.fillRect(plotW + 2, lastY - 8, axisW - 4, 16);
+      ctx.fillStyle = '#08090c';
+      ctx.textAlign = 'left';
+      ctx.fillText(last.c.toFixed(2), plotW + 8, lastY);
     };
 
-    draw();
-
-    return () => {
-      destroyed = true;
-      cancelAnimationFrame(raf);
-      ro.disconnect();
-    };
+    render();
+    const ro = new ResizeObserver(render);
+    if (canvas.parentElement) ro.observe(canvas.parentElement);
+    return () => ro.disconnect();
   }, [palette]);
 
   return <canvas ref={canvasRef} className="absolute inset-0 w-full h-full" />;
 }
 
+/* ─── page data ───────────────────────────────────────────────────────── */
+
+const navLinks = [
+  { label: 'Platform', href: '#platform' },
+  { label: 'Charts', href: '#charts' },
+  { label: 'Orderflow', href: '#orderflow' },
+  { label: 'Execution', href: '#execution' },
+];
+
+const heroStats = [
+  { value: '50+', label: 'Drawing tools' },
+  { value: '20+', label: 'Indicators' },
+  { value: '<5ms', label: 'Execution' },
+  { value: '24/7', label: 'Markets' },
+];
+
+const platformStats = [
+  { value: '16', label: 'Charts per workspace' },
+  { value: '5', label: 'Orderflow tools' },
+  { value: '1m–1D', label: 'Timeframes' },
+  { value: 'Free', label: 'Demo account' },
+];
+
+const features = [
+  {
+    icon: CandlestickChart,
+    title: 'Multi-timeframe charts',
+    desc: 'Candlestick, footprint and order flow views on one canvas with 20+ built-in indicators.',
+  },
+  {
+    icon: Layers,
+    title: 'Drawing suite',
+    desc: 'Trendlines, Fibonacci, Elliott Wave and pattern recognition with saved templates.',
+  },
+  {
+    icon: BarChart3,
+    title: 'Volume profile',
+    desc: 'Row-level volume distribution with value area, POC and split buy/sell bars.',
+  },
+  {
+    icon: Activity,
+    title: 'Order flow analytics',
+    desc: 'Footprint charts, delta, cumulative volume delta and DOM depth ladder.',
+  },
+  {
+    icon: Shield,
+    title: 'Risk management',
+    desc: 'Break-even automation, trailing stops, multi-target brackets and position sizing.',
+  },
+  {
+    icon: Zap,
+    title: 'Hotkey execution',
+    desc: 'Keyboard-driven order entry for scalping with configurable shortcuts.',
+  },
+];
+
+const footerGroups = [
+  { title: 'Platform', links: ['Charts', 'Orderflow', 'Indicators', 'Replay'] },
+  { title: 'Trading', links: ['Execution', 'Risk tools', 'Journal', 'Alerts'] },
+  { title: 'Resources', links: ['Documentation', 'Guides', 'Changelog', 'Status'] },
+];
+
+/* ─── page ────────────────────────────────────────────────────────────── */
+
+export default function LandingPage({ onEnterTerminal }: LandingPageProps) {
+  const { palette } = useTheme();
+  const [menuOpen, setMenuOpen] = useState(false);
+
+  const accent = useMemo(() => palette.bull || '#22c55e', [palette.bull]);
+  const counterHex = palette.bear || '#179c74';
+  const paleHex = palette.white || '#c4d3ff';
+  const pageBg = palette.dark || '#08090c';
+  // soft animated background: theme accent + theme counter color + pale theme tint
+  const accentRgb = useMemo(() => hexToRgb(accent, [34, 197, 94]), [accent]);
+  const counterRgb = useMemo(() => hexToRgb(palette.bear, [23, 156, 116]), [palette.bear]);
+  const paleRgb = useMemo(() => hexToRgb(palette.white || '#c4d3ff', [196, 211, 255]), [palette.white]);
+  const rgba = (c: [number, number, number], a: number) => `rgba(${c[0]},${c[1]},${c[2]},${a})`;
+
+  return (
+    <div
+      className="fixed inset-0 z-[100000] overflow-y-auto overflow-x-hidden text-white antialiased landing-page-root"
+      style={{ backgroundColor: pageBg }}
+    >
+      <style>{`
+        .landing-page-root { font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Inter, sans-serif; }
+        .landing-page-root h1, .landing-page-root h2, .landing-page-root h3 { letter-spacing: -0.025em; }
+        .landing-hairline { border-color: rgba(255,255,255,0.09); }
+        .landing-page-root ::-webkit-scrollbar { width: 8px; }
+        .landing-page-root ::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.16); border-radius: 4px; }
+
+        /* soft drifting theme gradient */
+        @keyframes landingDriftA {
+          0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
+          50%      { transform: translate3d(8%, 6%, 0) scale(1.14); }
+        }
+        @keyframes landingDriftB {
+          0%, 100% { transform: translate3d(0, 0, 0) scale(1.06); }
+          50%      { transform: translate3d(-9%, -7%, 0) scale(1); }
+        }
+        @keyframes landingDriftC {
+          0%, 100% { transform: translate3d(0, 0, 0) scale(1); }
+          50%      { transform: translate3d(6%, -8%, 0) scale(1.1); }
+        }
+        .landing-drift-a { animation: landingDriftA 28s ease-in-out infinite; }
+        .landing-drift-b { animation: landingDriftB 36s ease-in-out infinite; }
+        .landing-drift-c { animation: landingDriftC 44s ease-in-out infinite; }
+
+        /* travelling gradient border on the primary buttons */
+        @keyframes landingBorderSpin {
+          from { transform: translate(-50%, -50%) rotate(0deg); }
+          to   { transform: translate(-50%, -50%) rotate(360deg); }
+        }
+        .landing-border-spin { animation: landingBorderSpin 6s linear infinite; }
+
+        /* light sweep across the button surface */
+        @keyframes landingSheen {
+          0%   { transform: translateX(-160%) skewX(-12deg); opacity: 0; }
+          18%  { opacity: 0.9; }
+          55%  { opacity: 0.9; }
+          100% { transform: translateX(330%) skewX(-12deg); opacity: 0; }
+        }
+        .landing-sheen { animation: landingSheen 4.2s ease-in-out infinite; }
+
+        @media (prefers-reduced-motion: reduce) {
+          .landing-drift-a, .landing-drift-b, .landing-drift-c,
+          .landing-border-spin, .landing-sheen { animation: none; }
+        }
+      `}</style>
+
+      {/* ─── soft, slowly drifting theme gradient behind everything ─── */}
+      <div aria-hidden className="pointer-events-none fixed inset-0 z-0 overflow-hidden">
+        <div
+          className="absolute -left-[25%] -top-[32%] h-[115vh] w-[115vw] max-w-[1500px] rounded-full blur-[120px] landing-drift-a"
+          style={{ background: `radial-gradient(circle, ${rgba(accentRgb, 0.95)} 0%, ${rgba(accentRgb, 0.45)} 45%, transparent 74%)` }}
+        />
+        <div
+          className="absolute -bottom-[26%] -right-[16%] h-[100vh] w-[100vw] max-w-[1250px] rounded-full blur-[130px] landing-drift-b"
+          style={{ background: `radial-gradient(circle, ${rgba(counterRgb, 0.8)} 0%, ${rgba(counterRgb, 0.32)} 46%, transparent 74%)` }}
+        />
+        <div
+          className="absolute left-[0%] top-[26%] h-[70vh] w-[68vw] max-w-[900px] rounded-full blur-[110px] landing-drift-c"
+          style={{ background: `radial-gradient(circle, ${rgba(paleRgb, 0.32)} 0%, transparent 70%)` }}
+        />
+        {/* keep the edges dark so the gradient stays a mood, not a wash */}
+        <div
+          className="absolute inset-0"
+          style={{
+            background: `radial-gradient(ellipse 100% 86% at 48% 40%, transparent 0%, ${pageBg}d9 82%, ${pageBg} 100%)`,
+          }}
+        />
+      </div>
+
+      <div className="relative z-10">
+
+      {/* ─── nav ─── */}
+      <header className="sticky top-0 z-30 border-b landing-hairline backdrop-blur-md" style={{ backgroundColor: `${pageBg}dd` }}>
+        <div className="mx-auto max-w-6xl px-5 sm:px-8">
+          <div className="h-14 flex items-center justify-between">
+            <button onClick={onEnterTerminal} className="flex items-center gap-2.5">
+              <MountAlgoLogo size="sm" showGlow={false} />
+              <Wordmark className="text-[16px]" />
+            </button>
+
+            <nav className="hidden md:flex items-center gap-7">
+              {navLinks.map((l) => (
+                <a
+                  key={l.label}
+                  href={l.href}
+                  className="text-[13px] text-zinc-400 transition-colors hover:text-white"
+                >
+                  {l.label}
+                </a>
+              ))}
+            </nav>
+
+            <div className="flex items-center gap-2">
+              <button
+                onClick={onEnterTerminal}
+                className="hidden sm:inline-flex h-9 items-center px-3 rounded-md text-[13px] text-zinc-300 transition-colors hover:text-white"
+              >
+                Log in
+              </button>
+              <PrimaryButton
+                onClick={onEnterTerminal}
+                accent={accent}
+                counter={counterHex}
+                pale={paleHex}
+                surface={pageBg}
+              >
+                Open terminal
+              </PrimaryButton>
+              <button
+                onClick={() => setMenuOpen((v) => !v)}
+                className="md:hidden inline-flex h-9 w-9 items-center justify-center rounded-md border landing-hairline text-zinc-300"
+                aria-label="Menu"
+              >
+                <span className="text-base leading-none">≡</span>
+              </button>
+            </div>
+          </div>
+
+          {menuOpen && (
+            <div className="md:hidden border-t landing-hairline py-2">
+              {navLinks.map((l) => (
+                <a
+                  key={l.label}
+                  href={l.href}
+                  onClick={() => setMenuOpen(false)}
+                  className="block px-1 py-2 text-[13px] text-zinc-400 hover:text-white"
+                >
+                  {l.label}
+                </a>
+              ))}
+            </div>
+          )}
+        </div>
+      </header>
+
+      {/* ─── hero ─── */}
+      <section className="relative overflow-hidden">
+        <div className="relative mx-auto max-w-6xl px-5 sm:px-8 pt-16 sm:pt-24 pb-14 sm:pb-20">
+          <div className="max-w-3xl">
+            <div className="inline-flex items-center gap-2 h-7 px-2.5 rounded-full border landing-hairline mb-7">
+              <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: accent }} />
+              <span className="text-[11px] tracking-wide text-zinc-400">
+                Professional trading terminal
+              </span>
+            </div>
+
+            <h1 className="text-[34px] leading-[1.08] sm:text-5xl md:text-6xl font-semibold mb-5">
+              Read inside every candle.
+            </h1>
+
+            <p className="text-[15px] sm:text-base leading-relaxed text-zinc-400 max-w-xl mb-8">
+              MountAlgo Terminal brings charting, footprint orderflow, liquidity heatmaps and
+              execution into one workspace — built for traders who work off structure and volume,
+              not indicators alone.
+            </p>
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              <PrimaryButton
+                onClick={onEnterTerminal}
+                accent={accent}
+                counter={counterHex}
+                pale={paleHex}
+                surface={pageBg}
+              >
+                Launch terminal
+              </PrimaryButton>
+              <GhostButton onClick={onEnterTerminal}>View demo</GhostButton>
+            </div>
+
+            <p className="mt-5 text-[12px] text-zinc-500">
+              Web terminal · no install · demo data included
+            </p>
+          </div>
+
+          {/* stat row */}
+          <div className="mt-14 grid grid-cols-2 sm:grid-cols-4 border-t landing-hairline">
+            {heroStats.map((s, i) => (
+              <div
+                key={s.label}
+                className={`py-5 ${i > 0 ? 'sm:border-l landing-hairline' : ''} ${i % 2 === 1 ? 'border-l landing-hairline sm:border-l' : ''}`}
+              >
+                <div className="px-0 sm:px-5">
+                  <div className="text-[22px] sm:text-[26px] font-semibold tabular-nums">{s.value}</div>
+                  <div className="mt-1 text-[12px] text-zinc-500">{s.label}</div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* ─── chart preview ─── */}
+      <section id="platform" className="border-t landing-hairline">
+        <div className="mx-auto max-w-6xl px-5 sm:px-8 py-14 sm:py-20">
+          <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4 mb-7">
+            <div>
+              <Kicker>Workspace</Kicker>
+              <h2 className="mt-3 text-2xl sm:text-3xl font-semibold">One workspace. Every tool.</h2>
+            </div>
+            <p className="text-[13px] text-zinc-400 max-w-sm">
+              Split charts, synced by symbol and timeframe, with volume profile and orderflow
+              overlays on the same canvas.
+            </p>
+          </div>
+
+          <div className="rounded-lg border landing-hairline overflow-hidden">
+            <div className="flex items-center justify-between h-10 px-3 border-b landing-hairline">
+              <div className="flex items-center gap-2">
+                <span className="text-[12px] font-medium">BTC/USDT</span>
+                <span className="text-[11px] text-zinc-500">Binance · 1m</span>
+              </div>
+              <div className="flex items-center gap-3 text-[11px] text-zinc-500">
+                <span className="hidden sm:inline">Volume profile · Footprint · CVD</span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="w-1.5 h-1.5 rounded-full" style={{ backgroundColor: accent }} />
+                  Demo
+                </span>
+              </div>
+            </div>
+            <div className="relative h-[260px] sm:h-[340px] bg-black/25">
+              <ChartPreview />
+            </div>
+          </div>
+
+          <div className="mt-10 grid grid-cols-2 sm:grid-cols-4 gap-px" style={{ backgroundColor: 'rgba(255,255,255,0.09)' }}>
+            {platformStats.map((s) => (
+              <div key={s.label} className="p-4 sm:p-5" style={{ backgroundColor: `${pageBg}57` }}>
+                <div className="text-[18px] font-semibold tabular-nums">{s.value}</div>
+                <div className="mt-1 text-[12px] text-zinc-500">{s.label}</div>
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* ─── features ─── */}
+      <section id="charts" className="border-t landing-hairline">
+        <div className="mx-auto max-w-6xl px-5 sm:px-8 py-14 sm:py-20">
+          <Kicker>Features</Kicker>
+          <h2 className="mt-3 text-2xl sm:text-3xl font-semibold max-w-xl">
+            Charting and orderflow in one place.
+          </h2>
+          <p className="mt-3 text-[13px] sm:text-sm text-zinc-400 max-w-xl">
+            Every panel is part of the same terminal: move a level on the chart and it is
+            available to the risk tools, the journal and the execution bar.
+          </p>
+
+          <div className="mt-9 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 border-t border-l landing-hairline">
+            {features.map((f) => (
+              <div
+                key={f.title}
+                className="group p-5 sm:p-6 border-b border-r landing-hairline transition-colors hover:bg-white/[0.02]"
+              >
+                <f.icon size={16} className="text-zinc-400 transition-colors group-hover:text-white" />
+                <h3 className="mt-4 text-[14px] font-medium">{f.title}</h3>
+                <p className="mt-1.5 text-[12.5px] leading-relaxed text-zinc-500">{f.desc}</p>
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* ─── orderflow / execution split ─── */}
+      <section id="orderflow" className="border-t landing-hairline">
+        <div className="mx-auto max-w-6xl px-5 sm:px-8 py-14 sm:py-20 grid grid-cols-1 lg:grid-cols-2 gap-10 lg:gap-16">
+          <div>
+            <Kicker color={accent}>Orderflow</Kicker>
+            <h2 className="mt-3 text-2xl sm:text-3xl font-semibold">Built from executed trades.</h2>
+            <p className="mt-3 text-[13px] sm:text-sm text-zinc-400">
+              Footprints, volume profiles, delta and the DOM ladder all read from the same trade
+              stream, so the chart and the ladder never disagree.
+            </p>
+            <ul className="mt-6 space-y-3">
+              {['Row-level volume profile with value area', 'Bid/ask footprint per price level', 'Cumulative delta and divergence marks'].map((t) => (
+                <li key={t} className="flex items-start gap-2.5 text-[13px] text-zinc-300">
+                  <Crosshair size={13} className="mt-0.5 shrink-0" style={{ color: accent }} />
+                  {t}
+                </li>
+              ))}
+            </ul>
+          </div>
+
+          <div id="execution">
+            <Kicker color={accent}>Execution</Kicker>
+            <h2 className="mt-3 text-2xl sm:text-3xl font-semibold">Trade from the chart.</h2>
+            <p className="mt-3 text-[13px] sm:text-sm text-zinc-400">
+              Place, size and protect orders without leaving the workspace. Brackets and
+              break-even rules are attached to the position, not to the click.
+            </p>
+            <ul className="mt-6 space-y-3">
+              {['Drag-and-drop order brackets', 'Position sizing from account risk', 'Journal with every fill recorded'].map((t) => (
+                <li key={t} className="flex items-start gap-2.5 text-[13px] text-zinc-300">
+                  <Globe2 size={13} className="mt-0.5 shrink-0" style={{ color: accent }} />
+                  {t}
+                </li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      {/* ─── CTA ─── */}
+      <section className="border-t landing-hairline">
+        <div className="mx-auto max-w-6xl px-5 sm:px-8 py-14 sm:py-20 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-6">
+          <div>
+            <h2 className="text-2xl sm:text-3xl font-semibold">Open the terminal.</h2>
+            <p className="mt-2 text-[13px] text-zinc-400">
+              No account required. Demo market data loads with the workspace.
+            </p>
+          </div>
+          <PrimaryButton
+            onClick={onEnterTerminal}
+            accent={accent}
+            counter={counterHex}
+            pale={paleHex}
+            surface={pageBg}
+          >
+            Launch terminal
+          </PrimaryButton>
+        </div>
+      </section>
+
+      {/* ─── footer ─── */}
+      <footer className="border-t landing-hairline">
+        <div className="mx-auto max-w-6xl px-5 sm:px-8 py-10">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-8">
+            <div className="col-span-2 sm:col-span-1">
+              <div className="flex items-center gap-2.5">
+                <MountAlgoLogo size="sm" showGlow={false} />
+                <Wordmark className="text-[15px]" />
+              </div>
+              <p className="mt-3 text-[12px] text-zinc-500 max-w-[190px]">
+                Trading terminal for structural and orderflow traders.
+              </p>
+            </div>
+            {footerGroups.map((g) => (
+              <div key={g.title}>
+                <div className="text-[12px] font-medium text-white">{g.title}</div>
+                <ul className="mt-3 space-y-2">
+                  {g.links.map((l) => (
+                    <li key={l}>
+                      <span className="text-[12px] text-zinc-500">{l}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))}
+          </div>
+
+          <div className="mt-10 pt-5 border-t landing-hairline flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2">
+            <span className="text-[11.5px] text-zinc-500">
+              © {new Date().getFullYear()} MountAlgo. All rights reserved.
+            </span>
+            <span className="text-[11.5px] text-zinc-500">
+              Trading involves risk. Simulated results are not indicative of future performance.
+            </span>
+          </div>
+        </div>
+      </footer>
+      </div>
+    </div>
+  );
+}
