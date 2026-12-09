@@ -158,7 +158,6 @@ import {
   TickCountEngine, 
   TickBarState, 
   TickAbsorptionSignal, 
-  TickCvdDivergence, 
   TickModeType 
 } from '../utils/tickEngine';
 
@@ -179,6 +178,9 @@ export type ChartTimeframe =
   | '50T'
   | '100T'
   | 'tick'
+  | '1s'
+  | '5s'
+  | '15s'
   | '1m'
   | '3m'
   | '5m'
@@ -191,6 +193,25 @@ export type ChartTimeframe =
   | '1M'
   | '3M'
   | '1Y';
+
+// Merge 1s candles into a wider bucket (5s, 15s). Time is the bucket start.
+const groupCandlesBySeconds = (candles: Candle[], seconds: number): Candle[] => {
+  const step = seconds * 1000;
+  const out: Candle[] = [];
+  for (const c of candles) {
+    const bucket = Math.floor(c.time / step) * step;
+    const last = out[out.length - 1];
+    if (last && last.time === bucket) {
+      last.high = Math.max(last.high, c.high);
+      last.low = Math.min(last.low, c.low);
+      last.close = c.close;
+      last.volume += c.volume;
+    } else {
+      out.push({ ...c, time: bucket });
+    }
+  }
+  return out;
+};
 
 const getGlobalZoomScale = (): number => {
   try {
@@ -710,30 +731,67 @@ export default function CustomChartWidget({
   const [candleCountdown, setCandleCountdown] = useState<string>('00:00');
   const [liveTps, setLiveTps] = useState<number>(0);
   const [tickAbsorptions, setTickAbsorptions] = useState<TickAbsorptionSignal[]>([]);
-  const [tickCvdDivergences, setTickCvdDivergences] = useState<TickCvdDivergence[]>([]);
   const tickRingBufferRef = useRef<TickRingBuffer>(new TickRingBuffer(4096));
   const tickEngineRef = useRef<TickCountEngine>(new TickCountEngine('10T'));
 
-  // Synchronize TickCountEngine when in tick timeframe mode
+  // Live-commit bookkeeping. Socket frames are folded into refs and written back to
+  // React state at a bounded rate, so a fast tape can never stall the render loop.
+  const livePriceRef = useRef<number | null>(null);
+  const liveTpsRef = useRef(0);
+  const liveTpsAtRef = useRef(0);
+  const tickAbsKeyRef = useRef('');
+
+  // Tick signals are only committed when their content actually changes; the engine
+  // hands back fresh arrays every second, which used to re-render the chart even on
+  // an idle tape.
+  const applyTickAbsorptions = useCallback((next: TickAbsorptionSignal[]) => {
+    const key = next.map((a) => `${a.type}:${a.barIndex}:${a.price}`).join('|');
+    if (key === tickAbsKeyRef.current) return;
+    tickAbsKeyRef.current = key;
+    setTickAbsorptions(next);
+  }, []);
+
+  // Tick timeframes are built ONLY from the live trade tape. REST klines have a
+  // different resolution, so mixing them into the tick series rewrote whole bars on
+  // every poll and made the ticks look like they changed by themselves.
+  const tickSeriesKeyRef = useRef('');
+
+  // New symbol/timeframe: drop the old series and start the tick engine clean.
+  // The next kline fetch seeds the base once, then the tape owns every bar.
   useEffect(() => {
-    if (['1T', '10T', '50T', '100T', 'tick'].includes(timeframe)) {
-      const mode: TickModeType = timeframe as TickModeType;
-      tickEngineRef.current.setMode(mode);
-      if (rawCandles.length > 0) {
-        tickEngineRef.current.seedFromCandles(rawCandles);
-        const bars = tickEngineRef.current.getAllBars();
-        const historicalAbs = bars.filter((b) => !!b.absorption).map((b) => b.absorption!);
-        setTickAbsorptions(historicalAbs.slice(-50));
-        setTickCvdDivergences(tickEngineRef.current.detectCvdDivergences(35));
-      }
+    if (!['1T', '10T', '50T', '100T', 'tick'].includes(timeframe)) {
+      tickSeriesKeyRef.current = '';
+      return;
     }
-  }, [timeframe]);
+    const key = `${activeSymbol}|${timeframe}`;
+    if (tickSeriesKeyRef.current === key) return;
+    tickSeriesKeyRef.current = key;
+    tickEngineRef.current.setMode(timeframe as TickModeType);
+    tickEngineRef.current.reset();
+    rawCandlesLenRef.current = 0;
+    setRawCandles([]);
+    applyTickAbsorptions([]);
+  }, [activeSymbol, timeframe, applyTickAbsorptions]);
+
+  // Seed the tick engine exactly once from the base series.
+  useEffect(() => {
+    if (!['1T', '10T', '50T', '100T', 'tick'].includes(timeframe)) return;
+    if (rawCandles.length < 2) return;
+    if (tickEngineRef.current.getCandles().length > 0) return;
+    tickEngineRef.current.seedFromCandles(rawCandles);
+    const bars = tickEngineRef.current.getAllBars();
+    const historicalAbs = bars.filter((b) => !!b.absorption).map((b) => b.absorption!);
+    applyTickAbsorptions(historicalAbs.slice(-50));
+  }, [timeframe, rawCandles.length, applyTickAbsorptions]);
 
   // Timeframe interval in seconds helper
   const getTimeframeSeconds = useCallback((tf: string) => {
     switch (tf) {
       case 'tick':
       case '1T': return 1;
+      case '1s': return 1;
+      case '5s': return 5;
+      case '15s': return 15;
       case '10T': return 2;
       case '50T': return 5;
       case '100T': return 10;
@@ -849,12 +907,19 @@ export default function CustomChartWidget({
   const isAutoScaleRef = useRef(true);
   const dragStartAnchorYRef = useRef(0);
   const dragStartAnchorPriceRef = useRef(0);
+  // Last auto-scale price window. Used as hysteresis so a single new tick extreme
+  // does not re-fit (and look like it zooms) the whole price axis.
+  const autoScaleRangeRef = useRef<{ min: number; max: number } | null>(null);
 
   useEffect(() => { zoomRef.current = zoom; }, [zoom]);
   useEffect(() => { panOffsetRef.current = panOffset; }, [panOffset]);
   useEffect(() => { priceScaleRef.current = priceScale; }, [priceScale]);
   useEffect(() => { priceOffsetRef.current = priceOffset; }, [priceOffset]);
   useEffect(() => { isAutoScaleRef.current = isAutoScale; }, [isAutoScale]);
+  // A new symbol or timeframe is a new price range: drop the hysteresis window.
+  useEffect(() => {
+    autoScaleRangeRef.current = null;
+  }, [activeSymbol, timeframe]);
   const [internalLogScale, setInternalLogScale] = useState<boolean>(false);
   const isLogScale = propIsLogScale !== undefined ? propIsLogScale : internalLogScale;
   const setIsLogScale = useCallback((val: boolean | ((prev: boolean) => boolean)) => {
@@ -2439,17 +2504,33 @@ export default function CustomChartWidget({
   const fetchKlines = useCallback(async () => {
     const querySymbol = activeSymbol.toUpperCase();
 
+    // Never overwrite a tick series with REST klines. The engine already owns it,
+    // and each 10s poll used to rewrite the last bars.
+    if (
+      ['1T', '10T', '50T', '100T', 'tick'].includes(timeframe) &&
+      rawCandlesLenRef.current > 0
+    ) {
+      return;
+    }
+
+    // Second timeframes are built from 1s klines: Binance has no 5s or 15s interval.
+    const secondTf = timeframe === '1s' ? 1 : timeframe === '5s' ? 5 : timeframe === '15s' ? 15 : 0;
+    const apiInterval = secondTf > 0 ? '1s' : timeframe;
+    const toSeries = (list: Candle[]): Candle[] =>
+      secondTf > 1 ? groupCandlesBySeconds(list, secondTf) : list;
+
     // 1. Primary: Query Global Market API (Real interbank Forex, Commodity Futures & Crypto)
     try {
       const res = await fetch(
-        `/api/market/klines?symbol=${encodeURIComponent(querySymbol)}&interval=${encodeURIComponent(timeframe)}`
+        `/api/market/klines?symbol=${encodeURIComponent(querySymbol)}&interval=${encodeURIComponent(apiInterval)}`
       );
       if (res.ok) {
         const data = await res.json();
         if (data && data.success && Array.isArray(data.candles) && data.candles.length > 0) {
-          setRawCandles(data.candles);
-          rawCandlesLenRef.current = data.candles.length;
-          const last = data.candles[data.candles.length - 1];
+          const series = toSeries(data.candles as Candle[]);
+          setRawCandles(series);
+          rawCandlesLenRef.current = series.length;
+          const last = series[series.length - 1];
           setCurrentPrice((data.currentPrice > 0) ? data.currentPrice : (last.close > 0 ? last.close : currentPrice));
           if (data.priceChange24h !== undefined) setPriceChange24h(data.priceChange24h);
           if (data.high24h !== undefined) setHigh24h(data.high24h);
@@ -2471,7 +2552,7 @@ export default function CustomChartWidget({
     else if (binanceSymbol === 'GBPUSD') binanceSymbol = 'GBPUSDT';
 
     let spotInterval = timeframe;
-    if (['1T', '10T', '50T', '100T', 'tick'].includes(timeframe)) {
+    if (['1T', '10T', '50T', '100T', 'tick'].includes(timeframe) || secondTf > 0) {
       spotInterval = '1s' as any;
     }
 
@@ -2507,6 +2588,9 @@ export default function CustomChartWidget({
               }
             }
             parsed = grouped;
+          }
+          if (secondTf > 1) {
+            parsed = groupCandlesBySeconds(parsed, secondTf);
           }
 
           setRawCandles(parsed);
@@ -2663,6 +2747,12 @@ export default function CustomChartWidget({
       // 750ms interval ensures zero perceptible latency during high volatility news events
       fallbackInterval = setInterval(async () => {
         if (!isMounted) return;
+        if (
+          ['1T', '10T', '50T', '100T', 'tick'].includes(timeframe) &&
+          rawCandlesLenRef.current > 0
+        ) {
+          return;
+        }
         try {
           const res = await fetch(`/api/market/klines?symbol=${encodeURIComponent(activeSymbol)}&interval=${encodeURIComponent(timeframe)}`);
           if (res.ok) {
@@ -2682,12 +2772,19 @@ export default function CustomChartWidget({
 
     let pendingCandle: Candle | null = null;
     let rafId: number | null = null;
+    // 5s and 15s are not Binance intervals: merge 1s klines into one bucket.
+    const klineBucketMs = timeframe === '5s' ? 5000 : timeframe === '15s' ? 15000 : 0;
+    let klineBucket: Candle | null = null;
 
     const flushPendingCandle = () => {
       if (!isMounted) return;
       const trades = tickRingBufferRef.current.drainAll();
       const currentTps = tickRingBufferRef.current.getTps();
-      if (currentTps !== liveTps) {
+      // The TPS badge is a readout, not an animation target: two updates per second
+      // are plenty and each one used to be a full component render.
+      if (currentTps !== liveTpsRef.current && Date.now() - liveTpsAtRef.current >= 500) {
+        liveTpsRef.current = currentTps;
+        liveTpsAtRef.current = Date.now();
         setLiveTps(currentTps);
       }
 
@@ -2695,31 +2792,48 @@ export default function CustomChartWidget({
         if (trades.length > 0) {
           const { completed, activeBar } = tickEngineRef.current.processTradeBatch(trades);
           
-          if (activeBar) {
+          if (activeBar && livePriceRef.current !== activeBar.close) {
+            livePriceRef.current = activeBar.close;
             setCurrentPrice(activeBar.close);
           }
 
-          if (completed.length > 0) {
-            const newAbs = completed.filter((b) => !!b.absorption).map((b) => b.absorption!);
-            if (newAbs.length > 0) {
-              setTickAbsorptions((prev) => [...prev, ...newAbs].slice(-50));
-            }
-            setTickCvdDivergences(tickEngineRef.current.detectCvdDivergences(35));
-            setRawCandles(tickEngineRef.current.getCandles().slice(-1500));
-          } else if (activeBar) {
+          // Commit the whole engine series on every flush, not only when a bar closes.
+          // Before, a fast tape that did not finish a bar left the chart showing an old
+          // last candle while the price line had already moved on.
+          const engineCandles = tickEngineRef.current.getCandles().slice(-1500);
+          if (engineCandles.length > 0) {
             setRawCandles((prev) => {
-              if (prev.length === 0) return [activeBar];
-              const lastCandle = prev[prev.length - 1];
-              const updatedLast: Candle = {
-                ...lastCandle,
-                high: Math.max(lastCandle.high, activeBar.high),
-                low: Math.min(lastCandle.low, activeBar.low),
-                close: activeBar.close,
-                volume: activeBar.volume,
-              };
-              return [...prev.slice(0, -1), updatedLast];
+              const n = engineCandles.length;
+              const prevLast = prev[prev.length - 1];
+              const nextLast = engineCandles[n - 1];
+              if (
+                prev.length === n &&
+                prevLast &&
+                nextLast &&
+                prevLast.time === nextLast.time &&
+                prevLast.open === nextLast.open &&
+                prevLast.close === nextLast.close &&
+                prevLast.high === nextLast.high &&
+                prevLast.low === nextLast.low &&
+                prevLast.volume === nextLast.volume
+              ) {
+                return prev;
+              }
+              return engineCandles;
             });
           }
+
+          if (completed.length > 0) {
+            // Rebuild signals from the engine and commit only when they differ.
+            const engineAbs = tickEngineRef.current
+              .getAllBars()
+              .filter((b) => !!b.absorption)
+              .map((b) => b.absorption!)
+              .slice(-50);
+            applyTickAbsorptions(engineAbs);
+          }
+          // The forming bar is never merged into the previous closed bar: it is part of
+          // the engine series above, so its OHLC stays exact.
         }
         return;
       }
@@ -2727,7 +2841,10 @@ export default function CustomChartWidget({
       if (!pendingCandle) return;
       let updatedCandle = pendingCandle;
       pendingCandle = null;
-      setCurrentPrice(updatedCandle.close);
+      if (livePriceRef.current !== updatedCandle.close) {
+        livePriceRef.current = updatedCandle.close;
+        setCurrentPrice(updatedCandle.close);
+      }
 
       setRawCandles((prev) => {
         if (prev.length === 0) return [updatedCandle];
@@ -2740,7 +2857,18 @@ export default function CustomChartWidget({
             close: updatedCandle.close,
             volume: Math.max(lastCandle.volume, updatedCandle.volume),
           };
-          return [...prev.slice(0, -1), merged];
+          // A repeated kline frame must not schedule a redraw.
+          if (
+            merged.high === lastCandle.high &&
+            merged.low === lastCandle.low &&
+            merged.close === lastCandle.close &&
+            merged.volume === lastCandle.volume
+          ) {
+            return prev;
+          }
+          const next = prev.slice();
+          next[next.length - 1] = merged;
+          return next;
         } else if (updatedCandle.time > lastCandle.time) {
           return [...prev, updatedCandle].slice(-1500);
         }
@@ -2748,10 +2876,78 @@ export default function CustomChartWidget({
       });
     };
 
+    // --- Live commit coalescer -------------------------------------------------
+    // Hot pairs emit dozens of aggTrade frames per second. Writing each frame into
+    // React state re-rendered this component (and every indicator memo behind it)
+    // once per trade, which is what made per-tick timeframes heavy and jittery.
+    // Trades now only feed the ring buffer plus an accumulator and are committed at
+    // most once per LIVE_COMMIT_MS.
+    const LIVE_COMMIT_MS = 50;
+    const liveTradeRef = { price: 0, volume: 0, dirty: false, lastCommit: 0 };
+    let liveCommitTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const commitLiveTrade = () => {
+      liveCommitTimer = null;
+      if (!isMounted || !liveTradeRef.dirty) return;
+      const { price, volume } = liveTradeRef;
+      liveTradeRef.dirty = false;
+      liveTradeRef.volume = 0;
+      liveTradeRef.lastCommit = Date.now();
+      if (!Number.isFinite(price) || price <= 0) return;
+
+      // Tick timeframes: the tick engine owns the series. Drain the tape here so the
+      // engine builds real bars at the same 50ms pace instead of waiting for the next
+      // 1s kline frame. Writing the raw trade price into the last bar would bypass the
+      // engine and desync the chart from the tape.
+      if (['1T', '10T', '50T', '100T', 'tick'].includes(timeframe)) {
+        flushPendingCandle();
+        return;
+      }
+
+      if (livePriceRef.current !== price) {
+        livePriceRef.current = price;
+        setCurrentPrice(price);
+      }
+
+      setRawCandles((prev) => {
+        if (prev.length === 0) return prev;
+        const last = prev[prev.length - 1];
+        const high = Math.max(last.high, price);
+        const low = Math.min(last.low, price);
+        // Nothing the canvas can show changed: keep the same array so no render is
+        // scheduled at all during a quiet tape.
+        if (high === last.high && low === last.low && price === last.close && volume <= 0) {
+          return prev;
+        }
+        const next = prev.slice();
+        next[next.length - 1] = {
+          ...last,
+          high,
+          low,
+          close: price,
+          volume: last.volume + volume,
+        };
+        return next;
+      });
+    };
+
+    const scheduleLiveCommit = () => {
+      liveTradeRef.dirty = true;
+      if (liveCommitTimer !== null) return;
+      const wait = Math.max(0, LIVE_COMMIT_MS - (Date.now() - liveTradeRef.lastCommit));
+      liveCommitTimer = setTimeout(commitLiveTrade, wait);
+    };
+
+    let reconnectAttempts = 0;
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+
     const connectWS = () => {
+      if (!isMounted) return;
+      // Never stack sockets on a flaky connection.
+      if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
       try {
         let wsInterval = timeframe;
-        if (['1T', '10T', '50T', '100T', 'tick'].includes(timeframe)) {
+        if (['1T', '10T', '50T', '100T', 'tick', '1s', '5s', '15s'].includes(timeframe)) {
           wsInterval = '1s' as any;
         }
 
@@ -2765,7 +2961,7 @@ export default function CustomChartWidget({
             const raw = JSON.parse(event.data);
             const payload = raw.data || raw;
 
-            // 1. Instant Real-Time Trade Tick (0 latency execution during volatility)
+            // 1. Instant Real-Time Trade Tick (0 latency on the canvas, coalesced commit)
             if (payload.e === 'aggTrade' || raw.stream?.endsWith('@aggTrade')) {
               const tradePrice = parseFloat(payload.p);
               const tradeVol = parseFloat(payload.q);
@@ -2779,22 +2975,9 @@ export default function CustomChartWidget({
                   isBuyerMaker
                 );
 
-                setCurrentPrice(tradePrice);
-
-                // Instantly update active candle high, low, close in memory
-                setRawCandles((prev) => {
-                  if (prev.length === 0) return prev;
-                  const last = prev[prev.length - 1];
-                  if (tradePrice === last.close && tradePrice <= last.high && tradePrice >= last.low) return prev;
-                  const updated: Candle = {
-                    ...last,
-                    high: Math.max(last.high, tradePrice),
-                    low: Math.min(last.low, tradePrice),
-                    close: tradePrice,
-                    volume: last.volume + (tradeVol > 0 ? tradeVol : 0.001),
-                  };
-                  return [...prev.slice(0, -1), updated];
-                });
+                liveTradeRef.price = tradePrice;
+                liveTradeRef.volume += tradeVol > 0 ? tradeVol : 0.001;
+                scheduleLiveCommit();
               }
               return;
             }
@@ -2807,21 +2990,41 @@ export default function CustomChartWidget({
             const cVol = parseFloat(k.v);
             const isBuyerMaker = parseFloat(k.c) < parseFloat(k.o);
 
-            tickRingBufferRef.current.push(
-              cPrice,
-              Math.max(0.1, cVol),
-              k.t || Date.now(),
-              isBuyerMaker
-            );
+            // A kline frame is an aggregate, not a trade. Feeding it to the tape would
+            // add fake trades to the tick bars, so tick timeframes use aggTrade only.
+            if (!['1T', '10T', '50T', '100T', 'tick'].includes(timeframe)) {
+              tickRingBufferRef.current.push(
+                cPrice,
+                Math.max(0.1, cVol),
+                k.t || Date.now(),
+                isBuyerMaker
+              );
+            }
 
-            pendingCandle = {
-              time: k.t,
-              open: parseFloat(k.o),
-              high: parseFloat(k.h),
-              low: parseFloat(k.l),
-              close: cPrice,
-              volume: cVol,
-            };
+            if (klineBucketMs > 0) {
+              const bTime = Math.floor(k.t / klineBucketMs) * klineBucketMs;
+              const bOpen = parseFloat(k.o);
+              const bHigh = parseFloat(k.h);
+              const bLow = parseFloat(k.l);
+              if (!klineBucket || klineBucket.time !== bTime) {
+                klineBucket = { time: bTime, open: bOpen, high: bHigh, low: bLow, close: cPrice, volume: cVol };
+              } else {
+                klineBucket.high = Math.max(klineBucket.high, bHigh);
+                klineBucket.low = Math.min(klineBucket.low, bLow);
+                klineBucket.close = cPrice;
+                klineBucket.volume += cVol;
+              }
+              pendingCandle = { ...klineBucket };
+            } else {
+              pendingCandle = {
+                time: k.t,
+                open: parseFloat(k.o),
+                high: parseFloat(k.h),
+                low: parseFloat(k.l),
+                close: cPrice,
+                volume: cVol,
+              };
+            }
 
             if (rafId === null) {
               rafId = requestAnimationFrame(() => {
@@ -2834,12 +3037,25 @@ export default function CustomChartWidget({
           }
         };
 
+        ws.onopen = () => {
+          reconnectAttempts = 0;
+        };
+
         ws.onerror = () => {
           startFallbackLiveTicks();
         };
 
         ws.onclose = () => {
-          if (isMounted) setTimeout(connectWS, 1200);
+          if (!isMounted) return;
+          // Exponential backoff (0.6s → 15s) keeps a dropping feed from turning into
+          // a reconnect storm that starves the render loop.
+          reconnectAttempts = Math.min(reconnectAttempts + 1, 6);
+          const delay = Math.min(15000, 600 * Math.pow(2, reconnectAttempts - 1));
+          if (reconnectTimer) clearTimeout(reconnectTimer);
+          reconnectTimer = setTimeout(() => {
+            reconnectTimer = null;
+            connectWS();
+          }, delay);
         };
       } catch {
         startFallbackLiveTicks();
@@ -2850,10 +3066,12 @@ export default function CustomChartWidget({
     return () => {
       isMounted = false;
       if (rafId !== null) cancelAnimationFrame(rafId);
+      if (liveCommitTimer !== null) clearTimeout(liveCommitTimer);
+      if (reconnectTimer) clearTimeout(reconnectTimer);
       if (ws) ws.close();
       if (fallbackInterval) clearInterval(fallbackInterval);
     };
-  }, [activeSymbol, timeframe]);
+  }, [activeSymbol, timeframe, applyTickAbsorptions]);
 
   // Helper coordinate mapper with 2D Continuous Smooth Pan & Zoom
   const getCoordinateUtils = useCallback(() => {
@@ -2904,6 +3122,12 @@ export default function CustomChartWidget({
       if (c.high > maxPrice) maxPrice = c.high;
     });
 
+    // Auto-scale hysteresis: while the new window still fits inside the previous one,
+    // keep the previous window. Only re-fit when price breaks out of it, or when the
+    // window gets clearly tighter (more than 20% smaller). This stops the axis from
+    // shrinking and growing on every incoming tick, which looked like the chart was
+    // zooming by itself.
+
     // Radar clusters live at fixed % offsets (±0.85% → ±9.2%) and would blow the
     // price axis to an enormous range, flattening every candle into a thin band.
     // Exclude them from the coordinate range entirely — the LiquidationRadarBar
@@ -2927,6 +3151,21 @@ export default function CustomChartWidget({
         minPrice = 1;
         maxPrice = 100;
       }
+    }
+
+    if (isAutoScale) {
+      const prevAuto = autoScaleRangeRef.current;
+      if (prevAuto && minPrice > prevAuto.min && maxPrice < prevAuto.max) {
+        const prevSpan = prevAuto.max - prevAuto.min;
+        const nextSpan = maxPrice - minPrice;
+        if (prevSpan > 0 && nextSpan > prevSpan * 0.8) {
+          minPrice = prevAuto.min;
+          maxPrice = prevAuto.max;
+        }
+      }
+      autoScaleRangeRef.current = { min: minPrice, max: maxPrice };
+    } else {
+      autoScaleRangeRef.current = null;
     }
 
     const activePriceScale = isAutoScale ? 1 : priceScale;
@@ -3201,6 +3440,12 @@ export default function CustomChartWidget({
     let animationFrameId: number;
 
     const renderCanvas = () => {
+      // Hidden/background tab: stay dirty so the next visible frame repaints, but stop
+      // paying for full canvas work while nobody can see it.
+      if (typeof document !== 'undefined' && document.hidden) {
+        isChartDirtyRef.current = true;
+        return;
+      }
       if (!isChartDirtyRef.current && !isDragging) return;
       const frameStartTime = performance.now();
       const canvas = canvasRef.current;
@@ -3218,17 +3463,21 @@ export default function CustomChartWidget({
       try {
         // Inline canvas resize: ensures the buffer is always correctly sized
         // right before drawing, preventing blank-on-reload race conditions and optimizing for Global Zoom scaling
+        // Device-pixel grid shared by every price-bar path below. Snapping geometry to it
+        // keeps bodies/wicks on whole pixels (no half-pixel blur) and gives every bar in
+        // the series the same width.
+        const renderDpr = Math.max(1, Math.min((window.devicePixelRatio || 1) * getGlobalZoomScale(), isAutoEcoModeRef.current || isDragging ? 1.5 : 2.0));
+        const px1 = 1 / renderDpr;
+        const snapToPixel = (v: number) => Math.round(v * renderDpr) / renderDpr;
+        const snapToPixelCenter = (v: number) => Math.round(v * renderDpr) / renderDpr + px1 / 2;
         {
-          const zoomScale = getGlobalZoomScale();
-          const maxDprCap = isAutoEcoModeRef.current || isDragging ? 1.5 : 2.0;
-          const dpr = Math.max(1, Math.min((window.devicePixelRatio || 1) * zoomScale, maxDprCap));
-          const targetW = Math.floor(utils.width * dpr);
-          const targetH = Math.floor(utils.height * dpr);
+          const targetW = Math.floor(utils.width * renderDpr);
+          const targetH = Math.floor(utils.height * renderDpr);
           if (canvas.width !== targetW || canvas.height !== targetH) {
             canvas.width = targetW;
             canvas.height = targetH;
           }
-          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          ctx.setTransform(renderDpr, 0, 0, renderDpr, 0, 0);
           ctx.imageSmoothingEnabled = true;
           ctx.imageSmoothingQuality = 'high';
         }
@@ -3464,10 +3713,8 @@ export default function CustomChartWidget({
           ctx.fill();
         }
 
-        // Draw glowing neon stroke
+        // Layered crisp stroke: a soft wide underlay for depth, then an exact-width core line
         ctx.save();
-        ctx.shadowColor = currentPalette.bull;
-        ctx.shadowBlur = 6;
         ctx.beginPath();
         visibleCandles.forEach((c, idx) => {
           const globalIdx = startIndex + idx;
@@ -3476,8 +3723,13 @@ export default function CustomChartWidget({
           if (idx === 0) ctx.moveTo(x, y);
           else ctx.lineTo(x, y);
         });
+        ctx.lineJoin = 'round';
+        ctx.lineCap = 'round';
+        ctx.strokeStyle = `${currentPalette.bull}3d`;
+        ctx.lineWidth = 5.5;
+        ctx.stroke();
         ctx.strokeStyle = currentPalette.bull;
-        ctx.lineWidth = 2.2;
+        ctx.lineWidth = 2;
         ctx.stroke();
         ctx.restore();
 
@@ -3731,17 +3983,23 @@ export default function CustomChartWidget({
         if (candleWidth < 22) {
           // Zoomed Out -> Render Clean Standard Candlestick
           const candleColor = isBull ? bullCol : bearCol;
+          const fpBodyW = Math.max(px1, snapToPixel(Math.max(3, Math.min(candleWidth * 0.75, 32))));
+          const fpBodyX = snapToPixel(center - fpBodyW / 2);
+          const fpCx = snapToPixelCenter(fpBodyX + fpBodyW / 2);
+          const fpTop = snapToPixel(topY);
+          const fpBottom = Math.max(fpTop + px1, snapToPixel(bottomY));
+          const fpWickW = Math.max(px1, Math.min(snapToPixel(Math.max(1, fpBodyW * 0.14)), fpBodyW));
 
           // Wick
           ctx.strokeStyle = candleColor;
-          ctx.lineWidth = Math.max(1, candleWidth / 10);
+          ctx.lineWidth = fpWickW;
           ctx.beginPath();
-          ctx.moveTo(center, highY);
-          ctx.lineTo(center, lowY);
+          ctx.moveTo(fpCx, snapToPixel(highY));
+          ctx.lineTo(fpCx, snapToPixel(lowY));
           ctx.stroke();
 
           // Body
-          const bodyH = Math.max(2, bottomY - topY);
+          const bodyH = fpBottom - fpTop;
           if (chartType === 'hollow') {
             // Hollow footprint: wick above/below body only
             ctx.strokeStyle = candleColor;
@@ -3758,14 +4016,15 @@ export default function CustomChartWidget({
             ctx.save();
             ctx.fillStyle = candleColor;
             ctx.globalAlpha = 0.32;
-            ctx.fillRect(center - Math.max(1.5, (Math.min(candleWidth * 0.75, 32)) / 2), topY, Math.max(3, Math.min(candleWidth * 0.75, 32)), bodyH);
+            ctx.fillRect(fpBodyX, fpTop, fpBodyW, bodyH);
             ctx.restore();
 
-            ctx.lineWidth = 1.8;
-            ctx.strokeRect(center - Math.max(1.5, (Math.min(candleWidth * 0.75, 32)) / 2), topY, Math.max(3, Math.min(candleWidth * 0.75, 32)), bodyH);
+            ctx.lineWidth = px1;
+            ctx.strokeRect(fpBodyX + px1 / 2, fpTop + px1 / 2, Math.max(px1, fpBodyW - px1), Math.max(px1, bodyH - px1));
+            ctx.lineWidth = fpWickW;
           } else {
             ctx.fillStyle = candleColor;
-            ctx.fillRect(center - Math.max(1.5, (Math.min(candleWidth * 0.75, 32)) / 2), topY, Math.max(3, Math.min(candleWidth * 0.75, 32)), bodyH);
+            ctx.fillRect(fpBodyX, fpTop, fpBodyW, bodyH);
           }
 
           // Show POC dot if fp exists
@@ -4309,6 +4568,12 @@ export default function CustomChartWidget({
       ctx.restore();
     }
 
+    // Shared pixel-aligned bar geometry for every candle flavour below
+    const candleBodyW = Math.max(px1, snapToPixel(candleWidth));
+    const candleBodyLeft = (globalIdx: number) => snapToPixel(getX(globalIdx) - candleBodyW / 2);
+    const candleWickCx = (globalIdx: number) => snapToPixelCenter(candleBodyLeft(globalIdx) + candleBodyW / 2);
+    const candleWickW = Math.max(px1, Math.min(snapToPixel(Math.max(1, candleBodyW * 0.14)), candleBodyW));
+
     // Standard / Heikin-Ashi / Bookmap Glass Candles
       if (!indicators.showLiquidityHeatmap && indicators.showBookmapPro && (bookmapSettings.showTransparentCandles ?? true)) {
         // A. Thin VWAP / Close Tracker Line
@@ -4329,7 +4594,8 @@ export default function CustomChartWidget({
         // B. Transparent Glass Candles (allows heatmap and volume bubbles behind to shine through)
         visibleCandles.forEach((c, idx) => {
           const globalIdx = startIndex + idx;
-          const x = getX(globalIdx) - candleWidth / 2;
+          const x = candleBodyLeft(globalIdx);
+          const glassW = candleBodyW;
           const isBull = c.close >= c.open;
 
           const openY = getY(c.open);
@@ -4337,23 +4603,24 @@ export default function CustomChartWidget({
           const highY = getY(c.high);
           const lowY = getY(c.low);
 
-          const topY = Math.min(openY, closeY);
-          const bottomY = Math.max(openY, closeY);
-          const bodyHeight = Math.max(2, bottomY - topY);
+          const topY = snapToPixel(Math.min(openY, closeY));
+          const bottomY = Math.max(topY + px1, snapToPixel(Math.max(openY, closeY)));
+          const bodyHeight = bottomY - topY;
 
           const baseColor = isBull ? currentPalette.bull : currentPalette.bear;
 
           // Glass Wick
           ctx.strokeStyle = `${baseColor}cc`;
-          ctx.lineWidth = 1.2;
+          ctx.lineWidth = Math.max(px1, Math.min(candleWickW, glassW));
+          const glassCx = candleWickCx(globalIdx);
           ctx.beginPath();
-          ctx.moveTo(x + candleWidth / 2, highY);
-          ctx.lineTo(x + candleWidth / 2, lowY);
+          ctx.moveTo(glassCx, snapToPixel(highY));
+          ctx.lineTo(glassCx, snapToPixel(lowY));
           ctx.stroke();
 
           // Glass Body Fill (Translucent 25% opacity)
           ctx.fillStyle = `${baseColor}30`;
-          ctx.fillRect(x, topY, candleWidth, bodyHeight);
+          ctx.fillRect(x, topY, glassW, bodyHeight);
 
           // Holographic Footprint Profile Merge (sub-candle profile partition)
           if (bookmapSettings.showHolographicFootprints && candleWidth >= 12) {
@@ -4381,11 +4648,13 @@ export default function CustomChartWidget({
               const buyRatio = bVol / tot;
               const sellRatio = sVol / tot;
 
+              const innerW = Math.max(px1, glassW - 2 * px1);
+              const innerH = Math.max(px1, bodyHeight - 2 * px1);
               ctx.fillStyle = `${currentPalette.bull}38`;
-              ctx.fillRect(x + 1, topY + 1, (candleWidth - 2) * buyRatio, bodyHeight - 2);
+              ctx.fillRect(x + px1, topY + px1, innerW * buyRatio, innerH);
 
               ctx.fillStyle = `${currentPalette.bear}38`;
-              ctx.fillRect(x + 1 + (candleWidth - 2) * buyRatio, topY + 1, (candleWidth - 2) * sellRatio, bodyHeight - 2);
+              ctx.fillRect(x + px1 + innerW * buyRatio, topY + px1, innerW * sellRatio, innerH);
 
               if (candleWidth >= 28 && bodyHeight >= 12) {
                 const delta = bVol - sVol;
@@ -4398,10 +4667,10 @@ export default function CustomChartWidget({
             ctx.restore();
           }
 
-          // Glass Outline
+          // Glass Outline — hairline snapped to the device grid
           ctx.strokeStyle = baseColor;
-          ctx.lineWidth = 1.2;
-          ctx.strokeRect(x, topY, candleWidth, bodyHeight);
+          ctx.lineWidth = px1;
+          ctx.strokeRect(x + px1 / 2, topY + px1 / 2, Math.max(px1, glassW - px1), Math.max(px1, bodyHeight - px1));
         });
       } else if (indicators.showBookmapPro) {
         // Bookmap visual style with thin tracker line only
@@ -4421,50 +4690,58 @@ export default function CustomChartWidget({
         if (chartType === 'hollow') {
           visibleCandles.forEach((c, idx) => {
             const globalIdx = startIndex + idx;
-            const x = getX(globalIdx) - candleWidth / 2;
             const isBull = c.close >= c.open;
             const openY = getY(c.open);
             const closeY = getY(c.close);
             const highY = getY(c.high);
             const lowY = getY(c.low);
-            const topY = Math.min(openY, closeY);
-            const bottomY = Math.max(openY, closeY);
-            const bodyHeight = Math.max(1.5, bottomY - topY);
+            const bx = candleBodyLeft(globalIdx);
+            const cx = candleWickCx(globalIdx);
+            const topY = snapToPixel(Math.min(openY, closeY));
+            const bottomY = Math.max(topY + px1, snapToPixel(Math.max(openY, closeY)));
+            const bodyHeight = bottomY - topY;
             const color = isBull ? currentPalette.bull : currentPalette.bear;
+            const wickW = Math.max(px1, Math.min(candleWickW, candleBodyW));
 
             ctx.strokeStyle = color;
-            ctx.lineWidth = 1.2;
+            ctx.lineWidth = wickW;
             ctx.beginPath();
-            ctx.moveTo(x + candleWidth / 2, highY);
-            ctx.lineTo(x + candleWidth / 2, topY);
-            ctx.moveTo(x + candleWidth / 2, bottomY);
-            ctx.lineTo(x + candleWidth / 2, lowY);
+            ctx.moveTo(cx, snapToPixel(highY));
+            ctx.lineTo(cx, topY);
+            ctx.moveTo(cx, bottomY);
+            ctx.lineTo(cx, snapToPixel(lowY));
             ctx.stroke();
 
             ctx.save();
             ctx.fillStyle = color;
             ctx.globalAlpha = 0.32;
-            ctx.fillRect(x, topY, candleWidth, bodyHeight);
+            ctx.fillRect(bx, topY, candleBodyW, bodyHeight);
             ctx.restore();
 
-            ctx.strokeRect(x, topY, candleWidth, bodyHeight);
+            // Hollow outline as a true 1-device-pixel hairline
+            ctx.strokeStyle = color;
+            ctx.lineWidth = px1;
+            ctx.strokeRect(bx + px1 / 2, topY + px1 / 2, Math.max(px1, candleBodyW - px1), Math.max(px1, bodyHeight - px1));
+            ctx.lineWidth = wickW;
           });
         } else {
           // BATCHED CANDLESTICKS (Reduces thousands of canvas draw calls to just 4 draw operations)
           const bullCol = currentPalette.bull;
           const bearCol = currentPalette.bear;
 
+          const batchedWickW = Math.max(px1, Math.min(candleWickW, candleBodyW));
+
           // 1. Bullish Wicks Batch
           ctx.strokeStyle = bullCol;
-          ctx.lineWidth = 1.2;
+          ctx.lineWidth = batchedWickW;
           ctx.beginPath();
           for (let idx = 0; idx < visibleCandles.length; idx++) {
             const c = visibleCandles[idx];
             if (c.close >= c.open) {
               const globalIdx = startIndex + idx;
-              const cx = (getX(globalIdx) | 0) + 0.5;
-              ctx.moveTo(cx, getY(c.high));
-              ctx.lineTo(cx, getY(c.low));
+              const cx = candleWickCx(globalIdx);
+              ctx.moveTo(cx, snapToPixel(getY(c.high)));
+              ctx.lineTo(cx, snapToPixel(getY(c.low)));
             }
           }
           ctx.stroke();
@@ -4476,9 +4753,9 @@ export default function CustomChartWidget({
             const c = visibleCandles[idx];
             if (c.close < c.open) {
               const globalIdx = startIndex + idx;
-              const cx = (getX(globalIdx) | 0) + 0.5;
-              ctx.moveTo(cx, getY(c.high));
-              ctx.lineTo(cx, getY(c.low));
+              const cx = candleWickCx(globalIdx);
+              ctx.moveTo(cx, snapToPixel(getY(c.high)));
+              ctx.lineTo(cx, snapToPixel(getY(c.low)));
             }
           }
           ctx.stroke();
@@ -4489,12 +4766,11 @@ export default function CustomChartWidget({
             const c = visibleCandles[idx];
             if (c.close >= c.open) {
               const globalIdx = startIndex + idx;
-              const x = getX(globalIdx) - candleWidth / 2;
               const openY = getY(c.open);
               const closeY = getY(c.close);
-              const topY = Math.min(openY, closeY);
-              const bodyHeight = Math.max(1.5, Math.abs(closeY - openY));
-              ctx.fillRect(x, topY, candleWidth, bodyHeight);
+              const topY = snapToPixel(Math.min(openY, closeY));
+              const bodyHeight = Math.max(px1, snapToPixel(Math.max(openY, closeY)) - topY);
+              ctx.fillRect(candleBodyLeft(globalIdx), topY, candleBodyW, bodyHeight);
             }
           }
 
@@ -4504,12 +4780,11 @@ export default function CustomChartWidget({
             const c = visibleCandles[idx];
             if (c.close < c.open) {
               const globalIdx = startIndex + idx;
-              const x = getX(globalIdx) - candleWidth / 2;
               const openY = getY(c.open);
               const closeY = getY(c.close);
-              const topY = Math.min(openY, closeY);
-              const bodyHeight = Math.max(1.5, Math.abs(closeY - openY));
-              ctx.fillRect(x, topY, candleWidth, bodyHeight);
+              const topY = snapToPixel(Math.min(openY, closeY));
+              const bodyHeight = Math.max(px1, snapToPixel(Math.max(openY, closeY)) - topY);
+              ctx.fillRect(candleBodyLeft(globalIdx), topY, candleBodyW, bodyHeight);
             }
           }
         }
@@ -5831,13 +6106,15 @@ export default function CustomChartWidget({
       visibleCandles.forEach((c, idx) => {
         const globalIdx = startIndex + idx;
         // Jarak tiap volume sangat tipis: razor-thin 1px gap
-        const vBarW = Math.max(1, candleWidth > 3 ? candleWidth - 1 : candleWidth);
-        const x = getX(globalIdx) - vBarW / 2;
+        const gapW = candleWidth > 3 ? Math.max(px1, snapToPixel(candleWidth * 0.14)) : 0;
+        const vBarW = Math.max(px1, snapToPixel(Math.max(candleWidth - gapW, candleWidth * 0.4)));
+        const x = snapToPixel(getX(globalIdx) - vBarW / 2);
         const vH = (c.volume / maxVol) * (volHeight - 12);
         const isBull = c.close >= c.open;
         ctx.fillStyle = isBull ? (currentPalette.bull || '#10b981') : (currentPalette.bear || '#ef4444');
         ctx.globalAlpha = 0.85;
-        ctx.fillRect(x, panelTop + volHeight - vH, vBarW, Math.max(1, vH));
+        const barTop = snapToPixel(panelTop + volHeight - vH);
+        ctx.fillRect(x, barTop, vBarW, Math.max(px1, panelTop + volHeight - barTop));
       });
       ctx.globalAlpha = 1.0;
 
@@ -6174,41 +6451,51 @@ export default function CustomChartWidget({
           const x = getX(startIndex + idx) - barW / 2;
           const h = Math.min(Math.abs(d) / maxDeltaAbs, 1.0) * (candleCvdHeight * 0.46);
           const barH = Math.max(1.5, h);
-          
-          // 3-tone gradient for maximum depth + contrast
-          const g = ctx.createLinearGradient(0, d >= 0 ? midY - barH : midY, 0, d >= 0 ? midY : midY + barH);
-          if (d >= 0) {
-            g.addColorStop(0, currentPalette.bull || '#10b981');
-            g.addColorStop(0.5, `${currentPalette.bull || '#10b981'}cc`);
-            g.addColorStop(1, `${currentPalette.bull || '#10b981'}55`);
-          } else {
-            g.addColorStop(0, `${currentPalette.bear || '#ef4444'}55`);
-            g.addColorStop(0.5, `${currentPalette.bear || '#ef4444'}cc`);
-            g.addColorStop(1, currentPalette.bear || '#ef4444');
-          }
-          
-          // Crisp 1px top-edge highlight for definition
-          ctx.fillStyle = g;
+          const isUp = d >= 0;
+          const tone = isUp ? (currentPalette.bull || '#10b981') : (currentPalette.bear || '#ef4444');
+
+          // Gradients only where they can actually be seen. On per-tick zoom-out the
+          // bars are a couple of pixels tall and one gradient per bar dominated this
+          // loop without being visible.
           ctx.globalAlpha = 0.92;
-          if (d >= 0) ctx.fillRect(x, midY - barH, barW, barH);
-          else ctx.fillRect(x, midY, barW, barH);
-          
-          // Crisp top-edge accent line (1px)
-          ctx.globalAlpha = 0.7;
-          ctx.strokeStyle = d >= 0 ? (currentPalette.bull || '#10b981') : (currentPalette.bear || '#ef4444');
-          ctx.lineWidth = 1;
-          if (d >= 0) {
-            ctx.beginPath(); ctx.moveTo(x, midY - barH); ctx.lineTo(x + barW, midY - barH); ctx.stroke();
+          if (barH >= 4) {
+            const g = ctx.createLinearGradient(0, isUp ? midY - barH : midY, 0, isUp ? midY : midY + barH);
+            if (isUp) {
+              g.addColorStop(0, tone);
+              g.addColorStop(0.5, `${tone}cc`);
+              g.addColorStop(1, `${tone}55`);
+            } else {
+              g.addColorStop(0, `${tone}55`);
+              g.addColorStop(0.5, `${tone}cc`);
+              g.addColorStop(1, tone);
+            }
+            ctx.fillStyle = g;
           } else {
-            ctx.beginPath(); ctx.moveTo(x, midY + barH); ctx.lineTo(x + barW, midY + barH); ctx.stroke();
+            ctx.fillStyle = tone;
           }
-          
-          // Inner shadow for depth
-          ctx.globalAlpha = 0.15;
-          ctx.fillStyle = '#000000';
-          if (d >= 0) ctx.fillRect(x + 1, midY - barH, Math.max(0, barW - 2), 2);
-          else ctx.fillRect(x + 1, midY + barH - 2, Math.max(0, barW - 2), 2);
-          
+          if (isUp) ctx.fillRect(x, midY - barH, barW, barH);
+          else ctx.fillRect(x, midY, barW, barH);
+
+          // Sub-pixel details cannot resolve on hairline bars and doubled the path
+          // count of this panel, so they are skipped there.
+          if (barW >= 3) {
+            // Crisp top-edge accent line (1px)
+            ctx.globalAlpha = 0.7;
+            ctx.strokeStyle = tone;
+            ctx.lineWidth = 1;
+            if (isUp) {
+              ctx.beginPath(); ctx.moveTo(x, midY - barH); ctx.lineTo(x + barW, midY - barH); ctx.stroke();
+            } else {
+              ctx.beginPath(); ctx.moveTo(x, midY + barH); ctx.lineTo(x + barW, midY + barH); ctx.stroke();
+            }
+
+            // Inner shadow for depth
+            ctx.globalAlpha = 0.15;
+            ctx.fillStyle = '#000000';
+            if (isUp) ctx.fillRect(x + 1, midY - barH, Math.max(0, barW - 2), 2);
+            else ctx.fillRect(x + 1, midY + barH - 2, Math.max(0, barW - 2), 2);
+          }
+
           ctx.globalAlpha = 1.0;
         });
       }
@@ -6290,8 +6577,8 @@ export default function CustomChartWidget({
 
       // CVD Candlesticks — High-fidelity representation
       if (cfg.style === 'candle') {
-        const barW = Math.max(3, Math.min(candleWidth * 0.8, 32));
-        const wickW = Math.max(1, Math.min(2, barW * 0.1));
+        const barW = Math.max(px1, snapToPixel(Math.min(candleWidth * 0.8, 32)));
+        const wickW = Math.max(px1, Math.min(2, snapToPixel(Math.max(1, barW * 0.12))));
         
         normCum.forEach((close, idx) => {
           const open = idx === 0 ? 0 : normCum[idx - 1];
@@ -6309,35 +6596,46 @@ export default function CustomChartWidget({
           const isBull = close >= open;
           const candleColor = isBull ? (currentPalette.bull || '#10b981') : (currentPalette.bear || '#ef4444');
           
+          const cvdCx = snapToPixelCenter(x);
           // 1. Draw Wick
           ctx.strokeStyle = candleColor;
-          ctx.lineWidth = wickW;
+          ctx.lineWidth = Math.max(px1, Math.min(wickW, barW));
           ctx.beginPath();
-          ctx.moveTo(x, yHigh);
-          ctx.lineTo(x, yLow);
+          ctx.moveTo(cvdCx, snapToPixel(yHigh));
+          ctx.lineTo(cvdCx, snapToPixel(yLow));
           ctx.stroke();
           
-          // 2. Draw Body
-          const bodyH = Math.max(1, Math.abs(yClose - yOpen));
-          const bodyY = Math.min(yOpen, yClose);
+          // 2. Draw Body (snapped to the device grid, never thinner than one pixel)
+          const bodyY = snapToPixel(Math.min(yOpen, yClose));
+          const bodyH = Math.max(px1, snapToPixel(Math.max(yOpen, yClose)) - bodyY);
           
-          // Gradient Body for premium look
-          const g = ctx.createLinearGradient(0, bodyY, 0, bodyY + bodyH);
-          if (isBull) {
-            g.addColorStop(0, candleColor);
-            g.addColorStop(1, `${candleColor}aa`);
-          } else {
-            g.addColorStop(0, `${candleColor}aa`);
-            g.addColorStop(1, candleColor);
+          // Gradient where it can actually be seen; hairline bodies stay solid so the
+          // edges remain crisp and the panel stops allocating a gradient per bar.
+          let bodyFill: string | CanvasGradient = candleColor;
+          if (bodyH >= 4) {
+            const g = ctx.createLinearGradient(0, bodyY, 0, bodyY + bodyH);
+            if (isBull) {
+              g.addColorStop(0, candleColor);
+              g.addColorStop(1, `${candleColor}aa`);
+            } else {
+              g.addColorStop(0, `${candleColor}aa`);
+              g.addColorStop(1, candleColor);
+            }
+            bodyFill = g;
           }
           
-          ctx.fillStyle = g;
-          ctx.fillRect(x - barW / 2, bodyY, barW, bodyH);
+          ctx.fillStyle = bodyFill;
+          ctx.fillRect(snapToPixel(cvdCx - barW / 2), bodyY, barW, bodyH);
           
           // 3. Border highlight for definition
           ctx.strokeStyle = candleColor;
-          ctx.lineWidth = 1;
-          ctx.strokeRect(x - barW / 2, bodyY, barW, bodyH);
+          ctx.lineWidth = px1;
+          ctx.strokeRect(
+            snapToPixel(cvdCx - barW / 2) + px1 / 2,
+            bodyY + px1 / 2,
+            Math.max(px1, barW - px1),
+            Math.max(px1, bodyH - px1)
+          );
         });
       }
 
@@ -6805,50 +7103,6 @@ export default function CustomChartWidget({
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
           ctx.fillText(label, x, pillY);
-        }
-      }
-      ctx.restore();
-    }
-
-    // 13c. CVD Divergence Projections on Tick Bars
-    if (['1T', '10T', '50T', '100T', 'tick'].includes(timeframe) && tickCvdDivergences.length > 0) {
-      ctx.save();
-      for (const div of tickCvdDivergences) {
-        if (div.endIndex < startIndex || div.startIndex > endIndex) continue;
-        const x1 = getX(div.startIndex);
-        const x2 = getX(div.endIndex);
-        const y1 = getY(div.priceStart);
-        const y2 = getY(div.priceEnd);
-
-        if (!isFinite(x1) || !isFinite(x2) || !isFinite(y1) || !isFinite(y2)) continue;
-
-        const isBull = div.type === 'BULLISH_CVD_DIV';
-        const divColor = isBull ? (currentPalette.bull || '#10b981') : (currentPalette.bear || '#ef4444');
-
-        ctx.strokeStyle = divColor;
-        ctx.lineWidth = 1.8;
-        ctx.setLineDash([4, 3]);
-        ctx.beginPath();
-        ctx.moveTo(x1, y1);
-        ctx.lineTo(x2, y2);
-        ctx.stroke();
-        ctx.setLineDash([]);
-
-        // Divergence Badge at endpoint
-        if (x2 >= 0 && x2 <= chartWidth) {
-          ctx.font = 'bold 8.5px monospace';
-          const tag = isBull ? '⚡ BULL CVD DIV' : '⚡ BEAR CVD DIV';
-          const tw = ctx.measureText(tag).width;
-          const badgeY = isBull ? Math.min(mainChartHeight - 20, y2 + 16) : Math.max(20, y2 - 16);
-          ctx.fillStyle = isBull ? 'rgba(4, 38, 22, 0.92)' : 'rgba(42, 8, 14, 0.92)';
-          ctx.fillRect(x2 - tw / 2 - 4, badgeY - 6, tw + 8, 12);
-          ctx.strokeStyle = divColor;
-          ctx.lineWidth = 1.0;
-          ctx.strokeRect(x2 - tw / 2 - 4, badgeY - 6, tw + 8, 12);
-          ctx.fillStyle = divColor;
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.fillText(tag, x2, badgeY);
         }
       }
       ctx.restore();
@@ -8927,6 +9181,7 @@ export default function CustomChartWidget({
     priceScaleRef.current = 1;
     priceOffsetRef.current = 0;
     isAutoScaleRef.current = true;
+    autoScaleRangeRef.current = null;
     setTargetSpotlightTime(null);
     processedJumpIdRef.current = null;
     if (clearChartJumpTarget) {
@@ -10150,7 +10405,12 @@ export default function CustomChartWidget({
             const dHeight = utils.drawableHeight || utils.mainChartHeight;
             const priceDelta = (deltaY / dHeight) * utils.priceRange;
 
-            const newPan = dragStartOffset + offsetDelta;
+            // Clamp the live pan to the same window bounds the renderer uses. Without
+            // this the raw offset keeps growing past the edge, the chart freezes while
+            // the pointer moves on, then jumps back when the drag reverses.
+            const minPan = -Math.floor((utils.chartWidth * 3.0) / Math.max(1, utils.totalCandleSlot));
+            const maxPan = Math.max(0, candles.length - 2);
+            const newPan = Math.min(maxPan, Math.max(minPan, dragStartOffset + offsetDelta));
             const newPriceOffset = dragStartPriceOffset + priceDelta;
 
             panOffsetRef.current = newPan;
@@ -11858,7 +12118,7 @@ export default function CustomChartWidget({
                       <Clock size={11} />
                       <span>Timeframe</span>
                     </span>
-                    <span className="font-mono text-[9px] bg-[var(--color-bg)] px-1.5 py-0.5 rounded border border-[var(--color-border)] opacity-80">16 TF</span>
+                    <span className="font-mono text-[9px] bg-[var(--color-bg)] px-1.5 py-0.5 rounded border border-[var(--color-border)] opacity-80">19 TF</span>
                   </div>
 
                   {/* Section 1: Tick / High Frequency */}
@@ -11896,7 +12156,39 @@ export default function CustomChartWidget({
                     ))}
                   </div>
 
-                  {/* Section 2: Minutes */}
+                  {/* Section 2: Seconds */}
+                  <div className="px-2.5 py-0.5 text-[9px] font-bold uppercase tracking-wider text-[var(--color-text-muted)] flex items-center justify-between">
+                    <span className="flex items-center gap-1">
+                      <Clock size={10} />
+                      <span>Seconds</span>
+                    </span>
+                    <span className="text-[7.5px] font-mono text-[var(--color-text-muted)]">1s-15s</span>
+                  </div>
+                  <div className="grid grid-cols-4 gap-1 px-2 py-1 mb-1.5 border-b border-[var(--color-border)]/60">
+                    {(['1s', '5s', '15s'] as const).map((tf) => (
+                      <button
+                        key={tf}
+                        onClick={() => {
+                          handleSelectTimeframe(tf);
+                          setShowTimeframeDropdown(false);
+                        }}
+                        className={`py-1 text-[11px] font-mono font-bold rounded-md transition-all cursor-pointer text-center ${
+                          timeframe === tf
+                            ? 'text-white shadow'
+                            : 'text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-bg)]'
+                        }`}
+                        style={
+                          timeframe === tf
+                            ? { backgroundColor: currentPalette.bull, color: '#000000' }
+                            : {}
+                        }
+                      >
+                        {tf}
+                      </button>
+                    ))}
+                  </div>
+
+                  {/* Section 3: Minutes */}
                   <div className="px-2.5 py-0.5 text-[9px] font-bold uppercase tracking-wider text-[var(--color-text-muted)]">
                     Minutes
                   </div>

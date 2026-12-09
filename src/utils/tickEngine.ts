@@ -71,6 +71,16 @@ export class TickCountEngine {
     }
   }
 
+  /** Drop all bars and state. Used when the symbol or timeframe changes. */
+  public reset() {
+    this.currentBar = null;
+    this.completedBars = [];
+    this.currentCvd = 0;
+    this.priceBuckets.clear();
+    this.sumPv = 0;
+    this.sumV = 0;
+  }
+
   private getTradesCountForMode(mode: TickModeType): number {
     switch (mode) {
       case '1T':

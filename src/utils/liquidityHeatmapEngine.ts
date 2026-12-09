@@ -260,7 +260,7 @@ export const DEFAULT_HEATMAP_SETTINGS: LiquidityHeatmapSettings = {
   autoNormalizeSpectrum: true,
   showLiquidityGravity: true,
   showVpinToxicity: true,
-  showCvdDivergence: true,
+  showCvdDivergence: false,
   showLiquidityVacuums: true,
 
   // 1-4 Perspective Supercharged Features
@@ -1561,7 +1561,6 @@ export function calculateLiquidityHeatmap(
     settings.autoNormalizeSpectrum,
     settings.showLiquidityGravity,
     settings.showVpinToxicity,
-    settings.showCvdDivergence,
     settings.showLiquidityVacuums,
     settings.showOfiAndLambda,
     settings.showLayeringDetector,
@@ -2321,75 +2320,9 @@ export function calculateLiquidityHeatmap(
   // ---------------------------------------------------------------------------
   // 9. Calculate Cumulative Volume Delta (CVD) Divergences (Swing Points)
   // ---------------------------------------------------------------------------
+  // CVD divergence overlay is removed from the product. The array stays empty so
+  // downstream consumers (whale exhaustion radar) keep a stable shape.
   const cvdDivergences: CvdDivergenceMarker[] = [];
-  if (settings.showCvdDivergence && candles.length >= 8) {
-    const runningCvd: number[] = [];
-    let accCvd = 0;
-    for (let i = 0; i < candles.length; i++) {
-      const c = candles[i];
-      const fp = footprintData ? footprintData[i] : null;
-      const barDelta = fp ? fp.delta : (c.close >= c.open ? c.volume * 0.35 : -c.volume * 0.35);
-      accCvd += barDelta;
-      runningCvd.push(accCvd);
-    }
-
-    const lookback = Math.min(32, candles.length);
-    const startIdx = Math.max(3, candles.length - lookback);
-
-    for (let i = startIdx + 3; i < candles.length; i++) {
-      // Bullish CVD Absorption: Price Low is lower/equal, but CVD Low is higher
-      const isPriceLow = candles[i].low <= candles[i - 1].low && candles[i].low <= candles[i - 2].low;
-      if (isPriceLow) {
-        for (let prev = i - 3; prev >= Math.max(0, i - 16); prev--) {
-          const isPrevLow = candles[prev].low <= (candles[prev - 1]?.low ?? Infinity) && candles[prev].low <= (candles[prev + 1]?.low ?? Infinity);
-          if (isPrevLow) {
-            const priceDropped = candles[i].low <= candles[prev].low * 1.002;
-            const cvdRose = runningCvd[i] > runningCvd[prev] + avgVol * 0.15;
-            if (priceDropped && cvdRose) {
-              cvdDivergences.push({
-                startBarIndex: prev,
-                endBarIndex: i,
-                startPrice: candles[prev].low,
-                endPrice: candles[i].low,
-                startCvd: runningCvd[prev],
-                endCvd: runningCvd[i],
-                divergenceType: 'bullish_absorption',
-                strength: Math.min(1, Math.abs(runningCvd[i] - runningCvd[prev]) / (avgVol * 1.8 || 1)),
-                description: 'Bullish CVD Absorption (Delta Divergence)',
-              });
-              break;
-            }
-          }
-        }
-      }
-
-      // Bearish CVD Exhaustion: Price High is higher/equal, but CVD High is lower
-      const isPriceHigh = candles[i].high >= candles[i - 1].high && candles[i].high >= candles[i - 2].high;
-      if (isPriceHigh) {
-        for (let prev = i - 3; prev >= Math.max(0, i - 16); prev--) {
-          const isPrevHigh = candles[prev].high >= (candles[prev - 1]?.high ?? -Infinity) && candles[prev].high >= (candles[prev + 1]?.high ?? -Infinity);
-          if (isPrevHigh) {
-            const priceRose = candles[i].high >= candles[prev].high * 0.998;
-            const cvdDropped = runningCvd[i] < runningCvd[prev] - avgVol * 0.15;
-            if (priceRose && cvdDropped) {
-              cvdDivergences.push({
-                startBarIndex: prev,
-                endBarIndex: i,
-                startPrice: candles[prev].high,
-                endPrice: candles[i].high,
-                startCvd: runningCvd[prev],
-                endCvd: runningCvd[i],
-                divergenceType: 'bearish_exhaustion',
-                strength: Math.min(1, Math.abs(runningCvd[prev] - runningCvd[i]) / (avgVol * 1.8 || 1)),
-                description: 'Bearish CVD Exhaustion (Delta Divergence)',
-              });
-              break;
-            }
-          }
-        }
-      }
-    }
-  }
 
   // ---------------------------------------------------------------------------
   // 10. Calculate Non-Repainting Liquidity Vacuum & High-Slippage Risk Zones
@@ -4411,14 +4344,23 @@ export function renderLiquidityHeatmapLayer({
   // height (vertical) so zoomed-in liquidity heatmaps stay balanced & round instead
   // of flattening into an overly wide "gepeng" smear.
   const binPxPriceSpan = Math.max(1e-6, (priceMax && priceMin && priceMax > priceMin) ? (priceMax - priceMin) : 1);
-  const heatmapBinHeightPx = Math.max(2.5, (mainChartHeight / binPxPriceSpan) * data.priceStep);
+  // Hard cap: on tick timeframes a single price bin can map to hundreds of pixels.
+  // Unbounded, every heat element (bands, pools, bubbles) grows into a full-chart
+  // slab and the layer turns into a smear while panning or zooming.
+  const rawBinHeightPx = (mainChartHeight / binPxPriceSpan) * data.priceStep;
+  const heatmapBinHeightPx = Math.max(2.5, Math.min(mainChartHeight * 0.06, rawBinHeightPx));
   // Unified zoom-proportional scale for fixed-pixel heatmap overlays so every visual
   // (rays, ghost walls, icebergs, diamonds, GEX bands, pips...) follows the vertical
   // price grid when zooming and never flattens into a wide "gepeng" streak.
   // Exponential smoothing: use a ref for lerp to avoid jarring visual jumps during fast zoom
   // prevBinHeightPx persists across frames; lerp at 18% per frame for smooth transitions
   const prevBinHeightPx = (renderLiquidityHeatmapLayer as any).__prevBinHeightPx ?? heatmapBinHeightPx;
-  const smoothedBinPx = prevBinHeightPx + (heatmapBinHeightPx - prevBinHeightPx) * 0.18;
+  const binJump = Math.abs(heatmapBinHeightPx - prevBinHeightPx) / Math.max(1, prevBinHeightPx);
+  // Snap on large steps (zoom / scale change): lerping from a stale value paints
+  // ghost geometry for many frames, which reads as a smear during a pan.
+  const smoothedBinPx = binJump > 0.5
+    ? heatmapBinHeightPx
+    : prevBinHeightPx + (heatmapBinHeightPx - prevBinHeightPx) * 0.18;
   (renderLiquidityHeatmapLayer as any).__prevBinHeightPx = smoothedBinPx;
   const heatmapVisualScale = Math.max(0.55, Math.min(1.6, smoothedBinPx / 6));
 
@@ -4637,6 +4579,9 @@ export function renderLiquidityHeatmapLayer({
           const y0 = getY(data.priceMin + bi * data.priceStep);
           const y1 = getY(data.priceMin + (bi + 1) * data.priceStep);
           const fullH = Math.abs(y1 - y0);
+          // At extreme zoom (tick timeframes) one bin can span a large part of the
+          // chart. Drawing it turns the layer into a solid slab, so skip it.
+          if (fullH > mainChartHeight * 0.25) continue;
           // 2x shorter box height: 50% of bin vertical slot, centered at exact price tick
           const boxH = Math.max(1.2, Math.round(fullH * 0.50));
           const boxY = Math.round(midY - boxH / 2);
@@ -4768,7 +4713,8 @@ export function renderLiquidityHeatmapLayer({
       const recencyW = Math.max(0.25, Math.min(1, zone.recencyWeight || 0.5));
       const ageFrac = Math.max(0, Math.min(1, zone.ageFraction || 0));
 
-      const poolPx = Math.max(3, Math.min(smoothedBinPx * 6, (zone.poolWidthTicks || 4) * pxPerTick)) * (GRADE_WIDTH_MULT[grade] ?? 1);
+      // Cap the ridge so a wide liquidation pool can never paint a full-chart slab.
+      const poolPx = Math.max(3, Math.min(smoothedBinPx * 6, (zone.poolWidthTicks || 4) * pxPerTick, mainChartHeight * 0.08)) * (GRADE_WIDTH_MULT[grade] ?? 1);
       // Time-true heat: raw notional density fused with recency decay + imminent boost.
       // A stale 50x pool must never outshine a fresh 50x pool at the same notional.
       const zoneHeat = zoneHeatOf(zone);
@@ -5251,47 +5197,6 @@ export function renderLiquidityHeatmapLayer({
       const vacuumMarkerW = Math.max(1.5, Math.min(4.0, smoothedBinPx * 0.8));
       ctx.fillStyle = hexToRgbAlpha(vacuumColor, 0.80 + 0.20 * proximityWeight * pulseFactor);
       ctx.fillRect(x1, topY, vacuumMarkerW, h);
-    });
-    ctx.restore();
-  }
-
-  // -------------------------------------------------------------------------
-  // 9. Cumulative Volume Delta (CVD) Divergence Trajectory Beams
-  // -------------------------------------------------------------------------
-  if (settings.showCvdDivergence && data.cvdDivergences && data.cvdDivergences.length > 0) {
-    ctx.save();
-    data.cvdDivergences.forEach((div) => {
-      if (div.endBarIndex < startIndex - 1 || div.startBarIndex > endIndex + 1) return;
-
-      let x1 = getX(div.startBarIndex);
-      const y1 = getY(div.startPrice);
-      let x2 = getX(div.endBarIndex);
-      const y2 = getY(div.endPrice);
-
-      x1 = Math.max(chartStartX, x1);
-      x2 = Math.min(effectiveChartWidth, x2);
-      if (x2 - x1 < 1) return;
-
-      const isBull = div.divergenceType === 'bullish_absorption';
-      const divColor = isBull ? palette.bull : palette.bear;
-
-      // Glow Vector Beam between Price Swings
-      ctx.strokeStyle = divColor;
-      ctx.lineWidth = Math.max(1.0, Math.min(2.4, smoothedBinPx * 0.55));
-      ctx.setLineDash([4, 2]);
-      ctx.beginPath();
-      ctx.moveTo(x1, y1);
-      ctx.lineTo(x2, y2);
-      ctx.stroke();
-      ctx.setLineDash([]);
-
-      // Start & End Swing Dots
-      const beamDotR = Math.max(1.5, Math.min(3.5, smoothedBinPx * 0.7));
-      ctx.fillStyle = palette.poc || '#ffffff';
-      ctx.beginPath();
-      ctx.arc(x1, y1, beamDotR * 0.8, 0, Math.PI * 2);
-      ctx.arc(x2, y2, beamDotR, 0, Math.PI * 2);
-      ctx.fill();
     });
     ctx.restore();
   }
