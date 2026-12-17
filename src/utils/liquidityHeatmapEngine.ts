@@ -6227,6 +6227,9 @@ export function renderLiquidityHeatmapLayer({
   }
 }
 
+// Cache for the Fixed Range Left Volume Profile so panning/zooming does not recompute it.
+let _fixedLeftVpCache: { key: string; data: VolumeProfileResult } | null = null;
+
 // -------------------------------------------------------------------------
 // Topmost Render Pass: Both Left & Right Volume Profiles rendered on TOP of all chart objects
 // -------------------------------------------------------------------------
@@ -6244,6 +6247,7 @@ export function renderTopmostVolumeProfiles(params: {
   getY: (price: number) => number;
   isClean: boolean;
   visibleCandles?: CandleData[];
+  allCandles?: CandleData[];
   priceMin?: number;
   priceMax?: number;
   volumeProfileConfig?: VolumeProfileConfig;
@@ -6261,8 +6265,7 @@ export function renderTopmostVolumeProfiles(params: {
     getY,
     isClean,
     visibleCandles,
-    priceMin,
-    priceMax,
+    allCandles,
     volumeProfileConfig,
     crosshairY,
   } = params;
@@ -6474,20 +6477,38 @@ export function renderTopmostVolumeProfiles(params: {
     ctx.restore();
   }
 
-  // 2. Institutional Left-Hand Volume Profile (VPVR Frameless Overlay)
+  // 2. Institutional Left-Hand Volume Profile (Fixed Range Frameless Overlay)
   if (settings.showLeftVolumeProfile && leftDomWidth > 0) {
     ctx.save();
 
     const leftDomW = leftDomWidth;
     const vaPct = ((settings.leftVpValueAreaPercent ?? vpConfig.valueAreaPercent ?? 70)) / 100;
-    const effectivePriceMin = priceMin !== undefined ? priceMin : data.priceMin;
-    const effectivePriceMax = priceMax !== undefined ? priceMax : data.priceMax;
 
     let vpvrData: VolumeProfileResult | null = null;
-    if (visibleCandles && visibleCandles.length > 0 && effectivePriceMax > effectivePriceMin) {
-      // Super-detail rows: one discrete node per ~2px of vertical chart space (90 - 320 rows)
-      const vpRows = Math.max(90, Math.min(320, Math.floor(Math.max(120, mainChartHeight) / 2)));
-      vpvrData = computeVolumeProfile(visibleCandles, effectivePriceMin, effectivePriceMax, vpRows, vaPct);
+    // Fixed Range: build the profile from the full loaded candle series, not the viewport slice,
+    // so POC / VAH / VAL stay fixed while the chart is panned or zoomed.
+    const fixedCandles = allCandles && allCandles.length > 0 ? allCandles : visibleCandles;
+    if (fixedCandles && fixedCandles.length > 0) {
+      let fixedPriceMin = Infinity;
+      let fixedPriceMax = -Infinity;
+      for (let i = 0; i < fixedCandles.length; i++) {
+        const c = fixedCandles[i];
+        if (c.low < fixedPriceMin) fixedPriceMin = c.low;
+        if (c.high > fixedPriceMax) fixedPriceMax = c.high;
+      }
+      if (fixedPriceMax > fixedPriceMin) {
+        // Super-detail rows: one discrete node per ~2px of vertical chart space (90 - 320 rows)
+        const vpRows = Math.max(90, Math.min(320, Math.floor(Math.max(120, mainChartHeight) / 2)));
+        const firstC = fixedCandles[0];
+        const lastC = fixedCandles[fixedCandles.length - 1];
+        const cacheKey = `${fixedCandles.length}_${firstC?.time ?? 0}_${lastC?.time ?? 0}_${lastC?.close ?? 0}_${lastC?.high ?? 0}_${lastC?.low ?? 0}_${lastC?.volume ?? 0}_${fixedPriceMin.toFixed(6)}_${fixedPriceMax.toFixed(6)}_${vaPct}_${vpRows}`;
+        if (_fixedLeftVpCache && _fixedLeftVpCache.key === cacheKey) {
+          vpvrData = _fixedLeftVpCache.data;
+        } else {
+          vpvrData = computeVolumeProfile(fixedCandles, fixedPriceMin, fixedPriceMax, vpRows, vaPct);
+          _fixedLeftVpCache = { key: cacheKey, data: vpvrData };
+        }
+      }
     } else if (data.profileLadder && data.profileLadder.length > 0) {
       const ladder = data.profileLadder;
       let totalAllVol = 0;

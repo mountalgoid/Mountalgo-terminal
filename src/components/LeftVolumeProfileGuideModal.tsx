@@ -156,7 +156,7 @@ export function LeftVolumeProfileGuideModal({ isOpen, onClose }: Props) {
                     Apa itu Left Volume Profile (VPVR) dalam Liquidity Heatmap?
                   </h3>
                   <p className="text-xs text-[var(--color-text-muted)] leading-relaxed">
-                    <strong>Left Volume Profile</strong> adalah histogram horizontal berbasis harga (*Volume Profile Visible Range*) yang dirender langsung di sisi kiri panel chart secara presisi tanpa bertabrakan dengan pita matriks Liquidity Heatmap. 
+                    <strong>Left Volume Profile</strong> adalah histogram horizontal berbasis harga (*Volume Profile Fixed Range*) yang dirender langsung di sisi kiri panel chart secara presisi tanpa bertabrakan dengan pita matriks Liquidity Heatmap. 
                   </p>
                 </div>
               </div>
@@ -175,7 +175,7 @@ export function LeftVolumeProfileGuideModal({ isOpen, onClose }: Props) {
                       Sisi Kiri: Struktur Historis (VPVR)
                     </div>
                     <p className="text-[11px] text-[var(--color-text-muted)] leading-relaxed">
-                      Menunjukkan <strong>akumulasi volume nyata yang sudah tereksekusi</strong> pada tiap tingkatan harga sepanjang jendela waktu yang sedang terlihat (*visible range*).
+                      Menunjukkan <strong>akumulasi volume nyata yang sudah tereksekusi</strong> pada tiap tingkatan harga pada rentang data tetap (*fixed range*), sehingga nilainya tidak berubah saat chart digeser.
                     </p>
                   </div>
                   <div className="p-3.5 rounded-xl border border-[var(--color-border)] bg-[var(--color-panel)]/50">

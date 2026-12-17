@@ -356,10 +356,10 @@ export function LiquidityHeatmapGuideModal({ isOpen, onClose }: Props) {
               {/* 16. Left Volume Profile (VPVR) & POC Confluence */}
               <div className="space-y-3">
                 <h4 className="text-base font-bold text-amber-400 flex items-center gap-2">
-                  <BarChart3 size={16} /> 16. Left Volume Profile (VPVR Horizontal Nodes, POC & 70% Value Area)
+                  <BarChart3 size={16} /> 16. Left Volume Profile (FRVP Fixed Range Horizontal Nodes, POC & 70% Value Area)
                 </h4>
                 <p className="text-[var(--color-text-muted)]">
-                  Mengintegrasikan mesin <strong>Volume Profile Visible Range (VPVR)</strong> langsung di sisi kiri panel heatmap. Menampilkan distribusi volume yang sudah tereksekusi pada tiap level harga secara horizontal bersama garis ray emas POC (*Point of Control*) dan batas 70% *Value Area* (VAH/VAL).
+                  Mengintegrasikan mesin <strong>Volume Profile Fixed Range (FRVP)</strong> langsung di sisi kiri panel heatmap. Menampilkan distribusi volume yang sudah tereksekusi pada tiap level harga secara horizontal bersama garis ray emas POC (*Point of Control*) dan batas 70% *Value Area* (VAH/VAL).
                 </p>
                 <div className="bg-[var(--color-panel-header)]/80 p-4 rounded-lg border border-[var(--color-border)]">
                   <h5 className="font-bold text-[var(--color-text)] text-xs mb-2">🎯 Best Practice: Institutional Golden Confluence</h5>

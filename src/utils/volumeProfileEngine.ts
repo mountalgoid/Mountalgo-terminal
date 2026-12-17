@@ -64,7 +64,7 @@ export function hexToRgbAlpha(hex: string, alpha: number): string {
 }
 
 /**
- * High-performance, institutional Visible Range Volume Profile (VPVR) Engine
+ * High-performance, institutional Volume Profile Engine (used for Fixed Range left profile)
  * Dynamically partitions the visible vertical price space into discrete volume nodes.
  */
 export function computeVolumeProfile(

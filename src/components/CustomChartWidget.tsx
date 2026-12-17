@@ -7119,6 +7119,7 @@ export default function CustomChartWidget({
         getY,
         isClean: isCleanChartMode,
         visibleCandles,
+        allCandles: candles,
         priceMin,
         priceMax,
         volumeProfileConfig: indicators.volumeProfileConfig,
