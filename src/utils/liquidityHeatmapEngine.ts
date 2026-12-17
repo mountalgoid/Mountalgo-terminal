@@ -1618,20 +1618,20 @@ export function calculateLiquidityHeatmap(
   const rawPriceMax = historyMax + fullPriceSpan * 0.06;
   const rawPriceSpan = rawPriceMax - rawPriceMin;
 
-  const targetBinsCount = Math.max(48, Math.min(128, settings.depthBins * 2));
+  // Ultra-fine price resolution: very thin, dense boxes for both the heatmap cells and Right DOM ladder
+  const targetBinsCount = Math.max(256, Math.min(896, settings.depthBins * 8));
   // Smart multi-tier price decimal precision (Crypto / Forex / Micro-caps)
   const priceDecimals = currentPrice < 0.0001 ? 8 : currentPrice < 0.01 ? 6 : currentPrice < 1 ? 4 : currentPrice < 100 ? 3 : 2;
   const rawStep = rawPriceSpan / targetBinsCount;
   
-  // Snap priceStep to standard round numbers (1, 2, 2.5, 5 multipliers) to keep bands stable
+  // Snap priceStep to fine round tiers (max ~1.25x rounding) so rows stay dense and bands stay stable
   const stepMagnitude = Math.pow(10, Math.floor(Math.log10(Math.max(1e-6, rawStep))));
   const normalizedStep = rawStep / stepMagnitude;
-  let snappedStep = stepMagnitude;
-  if (normalizedStep > 5) snappedStep = 10 * stepMagnitude;
-  else if (normalizedStep > 2.5) snappedStep = 5 * stepMagnitude;
-  else if (normalizedStep > 2) snappedStep = 2.5 * stepMagnitude;
-  else if (normalizedStep > 1) snappedStep = 2 * stepMagnitude;
-  else snappedStep = stepMagnitude;
+  let snappedStep = 10 * stepMagnitude;
+  const snapTiers = [1, 1.25, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10];
+  for (const tier of snapTiers) {
+    if (normalizedStep <= tier) { snappedStep = tier * stepMagnitude; break; }
+  }
 
   const priceStep = Math.max(Math.pow(10, -priceDecimals), snappedStep);
 
@@ -4326,10 +4326,6 @@ export function renderLiquidityHeatmapLayer({
   ctx.rect(0, 0, chartWidth, mainChartHeight);
   ctx.clip();
 
-  // Initialize Spatial Label Collision Manager to guarantee zero overlap across indicators
-  const labelManager = _sharedLabelManager;
-  labelManager.clear();
-
   // Evaluate Dynamic Level of Detail (LOD) Profile based on zoom, device tier & frame timings
   const visibleCandleCount = Math.max(1, endIndex - startIndex);
   const lodProfile = LODManager.getLODProfile(
@@ -4582,9 +4578,10 @@ export function renderLiquidityHeatmapLayer({
           // At extreme zoom (tick timeframes) one bin can span a large part of the
           // chart. Drawing it turns the layer into a solid slab, so skip it.
           if (fullH > mainChartHeight * 0.25) continue;
-          // 2x shorter box height: 50% of bin vertical slot, centered at exact price tick
-          const boxH = Math.max(1.2, Math.round(fullH * 0.50));
-          const boxY = Math.round(midY - boxH / 2);
+          // Thin box, same spacing rule as the volume profiles: 25% gap (max 0.35px), height capped 1.6px
+          const cellGap = Math.max(0.1, Math.min(0.35, fullH * 0.25));
+          const boxH = Math.max(0.6, Math.min(1.6, fullH - cellGap));
+          const boxY = midY - boxH / 2;
           ctx.fillRect(geo.rawX, boxY, geo.rawW, boxH);
         }
       };
@@ -5163,40 +5160,26 @@ export function renderLiquidityHeatmapLayer({
       // Stable danger alert weighting (clean high contrast, zero 60fps cache thrash)
       const pulseFactor = 0.85;
 
-      // Soft horizontal rectangular gradient background for the vacuum danger corridor
+      // Horizontal gradient for the vacuum corridor.
+      // No border and no marker. Screen blending brightens the empty background
+      // but keeps candle bodies, wicks, and Footprint cells readable underneath.
       const grad = ctx.createLinearGradient(x1, 0, x1 + Math.min(w, 400), 0);
       const baseOpacityMultiplier = 1.0 + 0.8 * proximityWeight * pulseFactor;
       const vacuumColor = palette.poc || palette.bull;
       if (isClean) {
-        grad.addColorStop(0, hexToRgbAlpha(vacuumColor, 0.08 * baseOpacityMultiplier));
-        grad.addColorStop(0.4, hexToRgbAlpha(vacuumColor, 0.03 * baseOpacityMultiplier));
-        grad.addColorStop(1, hexToRgbAlpha(vacuumColor, 0.002));
+        grad.addColorStop(0, hexToRgbAlpha(vacuumColor, 0.16 * baseOpacityMultiplier));
+        grad.addColorStop(0.4, hexToRgbAlpha(vacuumColor, 0.08 * baseOpacityMultiplier));
+        grad.addColorStop(1, hexToRgbAlpha(vacuumColor, 0.015));
       } else {
-        grad.addColorStop(0, hexToRgbAlpha(vacuumColor, 0.14 * baseOpacityMultiplier));
-        grad.addColorStop(0.3, hexToRgbAlpha(vacuumColor, 0.06 * baseOpacityMultiplier));
-        grad.addColorStop(1, hexToRgbAlpha(vacuumColor, 0.005));
+        grad.addColorStop(0, hexToRgbAlpha(vacuumColor, 0.24 * baseOpacityMultiplier));
+        grad.addColorStop(0.3, hexToRgbAlpha(vacuumColor, 0.11 * baseOpacityMultiplier));
+        grad.addColorStop(1, hexToRgbAlpha(vacuumColor, 0.02));
       }
+      ctx.save();
+      ctx.globalCompositeOperation = 'screen';
       ctx.fillStyle = grad;
       ctx.fillRect(x1, topY, w, h);
-
-      // Distinct High-Visibility Technical Border framing the Vacuum Liquidity Corridor Box
-      const borderAlpha = 0.55 + 0.40 * proximityWeight * pulseFactor;
-      const borderGrad = ctx.createLinearGradient(x1, 0, x1 + Math.min(w, 350), 0);
-      borderGrad.addColorStop(0, hexToRgbAlpha(vacuumColor, borderAlpha));
-      borderGrad.addColorStop(0.6, hexToRgbAlpha(vacuumColor, borderAlpha * 0.65));
-      borderGrad.addColorStop(1.0, hexToRgbAlpha(vacuumColor, borderAlpha * 0.25));
-
-      ctx.save();
-      ctx.lineWidth = 1.2;
-      ctx.setLineDash([5, 3]); // Sleek technical dashed border framing the vacuum box
-      ctx.strokeStyle = borderGrad;
-      ctx.strokeRect(x1 + 0.5, topY + 0.5, Math.max(1, w - 1.0), Math.max(1, h - 1.0));
       ctx.restore();
-
-      // Solid left limit marker (Left Starting Boundary Accent)
-      const vacuumMarkerW = Math.max(1.5, Math.min(4.0, smoothedBinPx * 0.8));
-      ctx.fillStyle = hexToRgbAlpha(vacuumColor, 0.80 + 0.20 * proximityWeight * pulseFactor);
-      ctx.fillRect(x1, topY, vacuumMarkerW, h);
     });
     ctx.restore();
   }
@@ -5508,134 +5491,7 @@ export function renderLiquidityHeatmapLayer({
         ctx.restore();
       }
 
-      // -----------------------------------------------------------------------
-      // 6. Right-side Collision-Managed HUD Badge Pill (Single Indication Label, Order Flow Horizon Front)
-      // -----------------------------------------------------------------------
-      if (isCallWall || isPutWall || isFlip || isMaxPain || (isHighOi && node.intensity >= 0.62 && !isClean)) {
-        ctx.save();
-        const netGexSign = node.netGamma >= 0 ? '+' : '';
-        const shortGexStr = !isClean && node.netGamma !== 0 ? ` · ${netGexSign}$${node.netGamma}M Γ` : '';
-        const oiStr = !isClean && !shortGexStr && node.openInterest > 0 ? ` · ${(node.openInterest / 1000).toFixed(1)}K OI` : '';
-
-        const title = isCallWall
-          ? 'CALL WALL'
-          : isPutWall
-          ? 'PUT WALL'
-          : isFlip
-          ? '0-Γ FLIP'
-          : isMaxPain
-          ? 'MAX PAIN'
-          : 'GEX';
-
-        const rightLabelText = `${title} $${node.priceFormatted}${shortGexStr || oiStr}`;
-        ctx.font = 'bold 9px "JetBrains Mono", "SF Mono", monospace';
-        const rightTextWidth = ctx.measureText(rightLabelText).width;
-        const badgeW = rightTextWidth + 24;
-        const badgeH = 18;
-
-        const candidateX = effectiveChartWidth - badgeW - 8;
-        const candidateY = nodeY - badgeH / 2;
-
-        const placement = labelManager.tryPlace(
-          [
-            { x: candidateX, y: candidateY, w: badgeW, h: badgeH },
-            { x: candidateX - 15, y: candidateY, w: badgeW, h: badgeH },
-            { x: candidateX, y: candidateY - 16, w: badgeW, h: badgeH },
-            { x: candidateX, y: candidateY + 16, w: badgeW, h: badgeH },
-          ],
-          isCallWall || isPutWall ? 9 : isFlip ? 8 : 6,
-          'gex',
-          node.nodeType
-        );
-
-        if (placement) {
-          ctx.shadowColor = 'rgba(0, 0, 0, 0.75)';
-          ctx.shadowBlur = 5;
-          ctx.shadowOffsetX = 1;
-          ctx.shadowOffsetY = 1;
-
-          // Solid gradient right badge container
-          const rBadgeBgGrad = ctx.createLinearGradient(placement.x, placement.y, placement.x + placement.w, placement.y + placement.h);
-          if (isLightBg) {
-            rBadgeBgGrad.addColorStop(0, '#ffffff');
-            rBadgeBgGrad.addColorStop(1, '#f1f5f9');
-          } else {
-            rBadgeBgGrad.addColorStop(0, '#0f172a');
-            rBadgeBgGrad.addColorStop(1, '#020617');
-          }
-          ctx.fillStyle = rBadgeBgGrad;
-          ctx.strokeStyle = solidStart;
-          ctx.lineWidth = 1.0;
-
-          if (typeof (ctx as any).roundRect === 'function') {
-            ctx.beginPath();
-            (ctx as any).roundRect(placement.x, placement.y, placement.w, placement.h, 4);
-            ctx.fill();
-            ctx.stroke();
-          } else {
-            ctx.fillRect(placement.x, placement.y, placement.w, placement.h);
-            ctx.strokeRect(placement.x, placement.y, placement.w, placement.h);
-          }
-
-          ctx.shadowColor = 'transparent';
-
-          // Left accent stripe
-          ctx.fillStyle = solidStart;
-          ctx.fillRect(placement.x, placement.y, 3.0, placement.h);
-
-          // Accent vertical micro-bar
-          const ledX = placement.x + 9;
-          ctx.fillStyle = solidStart;
-          ctx.fillRect(ledX - 1.2, placement.y + placement.h / 2 - 4, 2.4, 8);
-
-          // High contrast label text
-          ctx.textAlign = 'left';
-          ctx.textBaseline = 'middle';
-          ctx.fillStyle = isLightBg ? '#0f172a' : '#ffffff';
-          ctx.fillText(rightLabelText, placement.x + 16, placement.y + placement.h / 2);
-        }
-        ctx.restore();
-      }
     });
-
-    // 8. Dealer Greeks Macro Regime Micro Pill (Clean & Non-intrusive)
-    // -------------------------------------------------------------------------
-    if (!isClean && gx) {
-      ctx.save();
-      const isLongGamma = gx.gammaRegime === 'LONG_GAMMA_STABILIZING';
-      const regimeCol = isLongGamma ? '#10b981' : '#f43f5e';
-      const netGammaSign = gx.netGammaExposureMillions >= 0 ? '+' : '';
-      const hudDetails = `Γ ${netGammaSign}${gx.netGammaExposureMillions.toFixed(1)}M · ${isLongGamma ? 'LONG Γ' : 'SHORT Γ'}`;
-
-      ctx.font = 'bold 8px monospace';
-      const detailsW = ctx.measureText(hudDetails).width;
-      const hudW = detailsW + 12;
-      const hudH = 14;
-      const hudX = Math.max(chartStartX + 12, effectiveChartWidth - hudW - 14);
-      const hudY = 8;
-
-      const isLightBg = palette.dark === '#ffffff';
-      ctx.fillStyle = isLightBg ? 'rgba(255, 255, 255, 0.90)' : 'rgba(6, 9, 19, 0.85)';
-      ctx.strokeStyle = hexToRgbAlpha(regimeCol, 0.7);
-      ctx.lineWidth = 0.8;
-
-      if (typeof (ctx as any).roundRect === 'function') {
-        ctx.beginPath();
-        (ctx as any).roundRect(hudX, hudY, hudW, hudH, 3);
-        ctx.fill();
-        ctx.stroke();
-      } else {
-        ctx.fillRect(hudX, hudY, hudW, hudH);
-        ctx.strokeRect(hudX, hudY, hudW, hudH);
-      }
-
-      ctx.fillStyle = regimeCol;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(hudDetails, hudX + hudW / 2, hudY + hudH / 2 + 0.5);
-
-      ctx.restore();
-    }
 
     ctx.restore();
   }
@@ -6230,6 +6086,31 @@ export function renderLiquidityHeatmapLayer({
 // Cache for the Fixed Range Left Volume Profile so panning/zooming does not recompute it.
 let _fixedLeftVpCache: { key: string; data: VolumeProfileResult } | null = null;
 
+// Cache for the EMA Average Buy / Average Sell lines derived from the FRVP length.
+let _frEmaCache: { key: string; buy: Array<number | null>; sell: Array<number | null> } | null = null;
+
+function computeEmaSeries(values: number[], period: number): Array<number | null> {
+  const out: Array<number | null> = new Array(values.length).fill(null);
+  const p = Math.max(1, Math.floor(period));
+  if (values.length === 0) return out;
+  const k = 2 / (p + 1);
+  let seedSum = 0;
+  let ema: number | null = null;
+  for (let i = 0; i < values.length; i++) {
+    if (i < p) {
+      seedSum += values[i];
+      if (i === p - 1) {
+        ema = seedSum / p;
+        out[i] = ema;
+      }
+    } else if (ema !== null) {
+      ema = values[i] * k + ema * (1 - k);
+      out[i] = ema;
+    }
+  }
+  return out;
+}
+
 // -------------------------------------------------------------------------
 // Topmost Render Pass: Both Left & Right Volume Profiles rendered on TOP of all chart objects
 // -------------------------------------------------------------------------
@@ -6248,6 +6129,7 @@ export function renderTopmostVolumeProfiles(params: {
   isClean: boolean;
   visibleCandles?: CandleData[];
   allCandles?: CandleData[];
+  footprintData?: (FootprintCandleData | null)[];
   priceMin?: number;
   priceMax?: number;
   volumeProfileConfig?: VolumeProfileConfig;
@@ -6262,10 +6144,12 @@ export function renderTopmostVolumeProfiles(params: {
     mainChartHeight,
     fullHeight,
     rightScaleWidth,
+    getX,
     getY,
     isClean,
     visibleCandles,
     allCandles,
+    footprintData,
     volumeProfileConfig,
     crosshairY,
   } = params;
@@ -6277,7 +6161,7 @@ export function renderTopmostVolumeProfiles(params: {
   const leftPct = (settings.leftVpWidthPercent ?? vpConfig.widthPercent ?? 18) / 100;
   const baseLeftWidth = Math.max(40, Math.floor(chartWidth * leftPct));
   const leftDomWidth = settings.showLeftVolumeProfile ? baseLeftWidth : 0;
-  const baseDomWidth = Math.max(38, Math.min(52, Math.floor(chartWidth * 0.05)));
+  const baseDomWidth = Math.max(56, Math.min(110, Math.floor(chartWidth * 0.09)));
   const domWidth = settings.showRightDomLadder ? baseDomWidth : 0;
 
   ctx.save();
@@ -6324,7 +6208,7 @@ export function renderTopmostVolumeProfiles(params: {
 
       const isBid = row.side === 'bid';
       const barColor = isBid ? palette.bull : palette.bear;
-      const barLen = Math.max(3, maxBarWidth * row.densityRatio * 1.9);
+      const barLen = Math.max(3, Math.min(maxBarWidth, maxBarWidth * row.densityRatio * 1.9));
       const tipX = domX + domWidth - barLen;
 
       domLinePoints.push({ tipX, y, isBid, isWall: row.isWall, barColor, row });
@@ -6343,11 +6227,11 @@ export function renderTopmostVolumeProfiles(params: {
 
     // 1. Precision Stepped Micro-Histogram Bars (jarak tiap volume sangat tipis / hairline micro-gap)
     const stepPx = ladder.length > 1
-      ? Math.max(1.8, Math.abs(getY(ladder[0].price) - getY(ladder[1].price)))
+      ? Math.max(0.4, Math.abs(getY(ladder[0].price) - getY(ladder[1].price)))
       : 4;
-    // Jarak tiap volume sangat tipis: razor-thin hairline gap (0.6px - 1.0px)
-    const gapPx = Math.max(0.6, Math.min(1.0, stepPx * 0.10));
-    const barH = Math.max(1.2, stepPx - gapPx);
+    // Tipis, jarak box sama dengan volume profile: celah 25% (max 0.35px), tinggi bar max 1.6px
+    const gapPx = Math.max(0.1, Math.min(0.35, stepPx * 0.25));
+    const barH = Math.max(0.6, Math.min(1.6, stepPx - gapPx));
 
     ladder.forEach((row) => {
       const y = getY(row.price);
@@ -6357,12 +6241,12 @@ export function renderTopmostVolumeProfiles(params: {
       const inVa = row.price >= valPrice && row.price <= vahPrice;
       const isPoc = row.price === pocPrice;
 
-      // Precision bar length proportional to volume density
-      const barLen = Math.max(3, Math.min(maxBarWidth, maxBarWidth * row.densityRatio * 1.5));
+      // Precision bar length proportional to volume density (longer reach)
+      const barLen = Math.max(3, Math.min(maxBarWidth, maxBarWidth * row.densityRatio * 1.75));
       const barX = domX + domWidth - barLen;
 
       // Sleek precision bar vertical position centered on price level
-      const barY = Math.round(y - barH / 2);
+      const barY = y - barH / 2;
 
       if (isPoc) {
         ctx.fillStyle = themePocColor; // SOLID
@@ -6473,8 +6357,6 @@ export function renderTopmostVolumeProfiles(params: {
       }
     });
     ctx.restore();
-
-    ctx.restore();
   }
 
   // 2. Institutional Left-Hand Volume Profile (Fixed Range Frameless Overlay)
@@ -6501,8 +6383,8 @@ export function renderTopmostVolumeProfiles(params: {
         if (c.high > fixedPriceMax) fixedPriceMax = c.high;
       }
       if (fixedPriceMax > fixedPriceMin) {
-        // Super-detail rows: one discrete node per ~2px of vertical chart space (90 - 320 rows)
-        const vpRows = Math.max(90, Math.min(320, Math.floor(Math.max(120, mainChartHeight) / 2)));
+        // Ultra-detail rows: two discrete nodes per ~1px of vertical chart space (320 - 1600 rows)
+        const vpRows = Math.max(320, Math.min(1600, Math.floor(Math.max(120, mainChartHeight) * 2)));
         const firstC = fixedCandles[0];
         const lastC = fixedCandles[fixedCandles.length - 1];
         const cacheKey = `${fixedCandles.length}_${firstC?.time ?? 0}_${lastC?.time ?? 0}_${lastC?.close ?? 0}_${lastC?.high ?? 0}_${lastC?.low ?? 0}_${lastC?.volume ?? 0}_${fixedPriceMin.toFixed(6)}_${fixedPriceMax.toFixed(6)}_${vaPct}_${vpRows}`;
@@ -6620,6 +6502,274 @@ export function renderTopmostVolumeProfiles(params: {
         crosshairY,
       });
     }
+
+    ctx.restore();
+  }
+
+  // 3. EMA Average Buy / Average Sell lines (period = FRVP Fixed Range length)
+  if (settings.showLeftVolumeProfile && vpConfig.showFixedRangeEma !== false) {
+    const emaCandles = allCandles && allCandles.length > 0 ? allCandles : visibleCandles;
+    if (emaCandles && emaCandles.length > 0 && typeof getX === 'function') {
+      const frLen = Math.max(0, Math.floor(vpConfig.fixedRangeLength ?? 0));
+      const emaPeriod = frLen > 0 ? Math.min(frLen, emaCandles.length) : emaCandles.length;
+      const firstE = emaCandles[0];
+      const lastE = emaCandles[emaCandles.length - 1];
+      // Cheap fingerprint of available footprint data so the cache refreshes when footprints appear/change.
+      let fpHash = 0;
+      let fpCount = 0;
+      if (footprintData && footprintData.length > 0) {
+        for (let i = 0; i < emaCandles.length; i++) {
+          const fp = footprintData[i];
+          if (fp && fp.levels && fp.levels.length > 0) {
+            fpCount++;
+            fpHash = (fpHash + fp.totalVolume * 31 + fp.delta * 17 + fp.levels.length * 7 + (fp.levels[0]?.price ?? 0)) % 1e9;
+          }
+        }
+      }
+      const emaKey = `${emaCandles.length}_${firstE?.time ?? 0}_${lastE?.time ?? 0}_${lastE?.close ?? 0}_${emaPeriod}_${fpCount}_${fpHash}`;
+      if (!_frEmaCache || _frEmaCache.key !== emaKey) {
+        const buyPrices: number[] = [];
+        const sellPrices: number[] = [];
+        for (let i = 0; i < emaCandles.length; i++) {
+          const c = emaCandles[i];
+          const fp = footprintData?.[i];
+          let avgBuy = NaN;
+          let avgSell = NaN;
+          // 1) Use per-price-level footprint volume when available.
+          if (fp && fp.levels && fp.levels.length > 0) {
+            let buyNotional = 0;
+            let buyVolSum = 0;
+            let sellNotional = 0;
+            let sellVolSum = 0;
+            for (let l = 0; l < fp.levels.length; l++) {
+              const lvl = fp.levels[l];
+              const price = lvl.levelMid ?? lvl.price;
+              const b = lvl.askVol || 0;
+              const s = lvl.bidVol || 0;
+              if (b > 0) { buyNotional += price * b; buyVolSum += b; }
+              if (s > 0) { sellNotional += price * s; sellVolSum += s; }
+            }
+            if (buyVolSum > 0) avgBuy = buyNotional / buyVolSum;
+            if (sellVolSum > 0) avgSell = sellNotional / sellVolSum;
+          }
+          // 2) Fallback: buy/sell price distribution consistent with computeVolumeProfile
+          // (buy weight rises with price inside the candle range; sell weight falls).
+          if (!isFinite(avgBuy) || !isFinite(avgSell)) {
+            const range = c.high - c.low;
+            if (range <= 0) {
+              avgBuy = c.close;
+              avgSell = c.close;
+            } else if (c.close >= c.open) {
+              // Engine-consistent means: buy ~0.5802 of range, sell ~0.4386 of range
+              avgBuy = c.low + range * 0.5802469136;
+              avgSell = c.low + range * 0.4385964912;
+            } else {
+              // Bearish: buy density ~0.35p -> mean 2/3; sell ~(1 - 0.35p) -> mean ~0.4646
+              avgBuy = c.low + range * 0.6666666667;
+              avgSell = c.low + range * 0.4646464646;
+            }
+          }
+          buyPrices.push(avgBuy);
+          sellPrices.push(avgSell);
+        }
+        _frEmaCache = {
+          key: emaKey,
+          buy: computeEmaSeries(buyPrices, emaPeriod),
+          sell: computeEmaSeries(sellPrices, emaPeriod),
+        };
+      }
+      const buyColor = palette.bull || '#10b981';
+      const sellColor = palette.bear || '#ef4444';
+      const drawEma = (series: Array<number | null>, color: string, label: string) => {
+        ctx.save();
+        // Keep the EMA lines strictly inside the plot area (never over the right price axis).
+        ctx.beginPath();
+        ctx.rect(0, 0, chartWidth, mainChartHeight);
+        ctx.clip();
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1.6;
+        ctx.setLineDash([]);
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+        let started = false;
+        let lastX: number | null = null;
+        let lastY: number | null = null;
+        for (let i = 0; i < series.length; i++) {
+          const v = series[i];
+          if (v === null || v === undefined || !isFinite(v)) continue;
+          const x = getX(i);
+          const y = getY(v);
+          if (!started) {
+            ctx.moveTo(x, y);
+            started = true;
+          } else {
+            ctx.lineTo(x, y);
+          }
+          if (x >= 0 && x <= chartWidth && y >= 0 && y <= mainChartHeight) {
+            lastX = x;
+            lastY = y;
+          }
+        }
+        ctx.stroke();
+        if (lastX !== null && lastY !== null) {
+          ctx.font = 'bold 9px monospace';
+          ctx.textAlign = 'right';
+          ctx.textBaseline = 'middle';
+          ctx.fillStyle = color;
+          ctx.fillText(label, Math.min(lastX + 48, chartWidth - 4), lastY - 7);
+        }
+        ctx.restore();
+      };
+      drawEma(_frEmaCache.buy, buyColor, `EMA BUY (${emaPeriod})`);
+      drawEma(_frEmaCache.sell, sellColor, `EMA SELL (${emaPeriod})`);
+    }
+  }
+
+  // 4. GEX & Dealer Greeks Labels — drawn in the topmost pass so no chart object,
+  // right DOM ladder, or volume profile can cover them.
+  if (settings.showGexGammaOverlay && (data as any).gexMetric) {
+    const gx = (data as any).gexMetric;
+    const nodes: any[] = gx.gexVolumeNodes || [];
+    const labelManager = _sharedLabelManager;
+    labelManager.clear();
+    const isLightBg = palette.dark === '#ffffff';
+    const domReserve = settings.showRightDomLadder ? domWidth : 0;
+    const usableRight = chartWidth - domReserve;
+
+    const getGexBadgeColor = (node: any): string => {
+      if (node.nodeType === 'CALL_WALL') return palette.bear || '#fb7185';
+      if (node.nodeType === 'PUT_WALL') return palette.bull || '#34d399';
+      if (node.nodeType === 'GAMMA_FLIP') return '#fde047';
+      if (node.nodeType === 'MAX_PAIN') return '#e879f9';
+      if (node.dominantSide === 'call') return '#67e8f9';
+      if (node.dominantSide === 'put') return '#fda4af';
+      return '#7dd3fc';
+    };
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 0, chartWidth, mainChartHeight);
+    ctx.clip();
+
+    // Macro regime micro pill first; reserve its area so node badges avoid it.
+    if (!isClean) {
+      const isLongGamma = gx.gammaRegime === 'LONG_GAMMA_STABILIZING';
+      const regimeCol = isLongGamma ? '#10b981' : '#f43f5e';
+      const netGammaSign = gx.netGammaExposureMillions >= 0 ? '+' : '';
+      const hudDetails = `Γ ${netGammaSign}${gx.netGammaExposureMillions.toFixed(1)}M · ${isLongGamma ? 'LONG Γ' : 'SHORT Γ'}`;
+
+      ctx.font = 'bold 8px monospace';
+      const hudW = ctx.measureText(hudDetails).width + 12;
+      const hudH = 14;
+      const hudX = Math.max(8, usableRight - hudW - 10);
+      const hudY = 8;
+
+      ctx.fillStyle = isLightBg ? 'rgba(255, 255, 255, 0.94)' : 'rgba(6, 9, 19, 0.92)';
+      ctx.strokeStyle = hexToRgbAlpha(regimeCol, 0.75);
+      ctx.lineWidth = 0.8;
+      if (typeof (ctx as any).roundRect === 'function') {
+        ctx.beginPath();
+        (ctx as any).roundRect(hudX, hudY, hudW, hudH, 3);
+        ctx.fill();
+        ctx.stroke();
+      } else {
+        ctx.fillRect(hudX, hudY, hudW, hudH);
+        ctx.strokeRect(hudX, hudY, hudW, hudH);
+      }
+      ctx.fillStyle = regimeCol;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(hudDetails, hudX + hudW / 2, hudY + hudH / 2 + 0.5);
+      labelManager.register(hudX, hudY, hudW, hudH, 12, 'gex', 'REGIME');
+    }
+
+    // Place major nodes first so they get the cleanest slots.
+    const ordered = nodes
+      .map((node) => ({ node, y: getY(node.price) }))
+      .filter(({ node, y }) => {
+        if (y < -12 || y > mainChartHeight + 12) return false;
+        const major = node.nodeType === 'CALL_WALL' || node.nodeType === 'PUT_WALL' || node.nodeType === 'GAMMA_FLIP' || node.nodeType === 'MAX_PAIN';
+        return major || (node.nodeType === 'HIGH_OI_STRIKE' && node.intensity >= 0.62 && !isClean);
+      })
+      .sort((a, b) => {
+        const rank = (n: any) => n.nodeType === 'CALL_WALL' || n.nodeType === 'PUT_WALL' ? 3 : n.nodeType === 'GAMMA_FLIP' || n.nodeType === 'MAX_PAIN' ? 2 : 1;
+        return rank(b.node) - rank(a.node) || b.y - a.y;
+      });
+
+    ordered.forEach(({ node, y: nodeY }) => {
+      const isCallWall = node.nodeType === 'CALL_WALL';
+      const isPutWall = node.nodeType === 'PUT_WALL';
+      const isFlip = node.nodeType === 'GAMMA_FLIP';
+      const isMaxPain = node.nodeType === 'MAX_PAIN';
+      const badgeColor = getGexBadgeColor(node);
+      const netGexSign = node.netGamma >= 0 ? '+' : '';
+      const shortGexStr = !isClean && node.netGamma !== 0 ? ` · ${netGexSign}$${node.netGamma}M Γ` : '';
+      const oiStr = !isClean && !shortGexStr && node.openInterest > 0 ? ` · ${(node.openInterest / 1000).toFixed(1)}K OI` : '';
+      const title = isCallWall ? 'CALL WALL' : isPutWall ? 'PUT WALL' : isFlip ? '0-Γ FLIP' : isMaxPain ? 'MAX PAIN' : 'GEX';
+      const priceText = node.priceFormatted ?? (Number.isFinite(node.price) ? node.price.toFixed(2) : '');
+      const labelText = `${title} $${priceText}${shortGexStr || oiStr}`;
+
+      ctx.font = 'bold 9px "JetBrains Mono", "SF Mono", monospace';
+      const badgeW = ctx.measureText(labelText).width + 24;
+      const badgeH = 18;
+      const baseX = Math.max(8, usableRight - badgeW - 8);
+      const baseY = Math.max(4, Math.min(mainChartHeight - badgeH - 4, nodeY - badgeH / 2));
+      const stepY = badgeH + 3;
+
+      const placement = labelManager.tryPlace(
+        [
+          { x: baseX, y: nodeY - badgeH / 2, w: badgeW, h: badgeH },
+          { x: baseX, y: nodeY - badgeH * 1.5, w: badgeW, h: badgeH },
+          { x: baseX, y: nodeY + badgeH * 0.5, w: badgeW, h: badgeH },
+          { x: baseX, y: baseY - stepY, w: badgeW, h: badgeH },
+          { x: baseX, y: baseY + stepY, w: badgeW, h: badgeH },
+          { x: Math.max(8, baseX - 28), y: nodeY - badgeH / 2, w: badgeW, h: badgeH },
+        ].map((c) => ({ ...c, y: Math.max(4, Math.min(mainChartHeight - badgeH - 4, c.y)) })),
+        isCallWall || isPutWall ? 9 : isFlip ? 8 : 6,
+        'gex',
+        node.nodeType
+      );
+      if (!placement) return;
+
+      ctx.save();
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.75)';
+      ctx.shadowBlur = 5;
+      ctx.shadowOffsetX = 1;
+      ctx.shadowOffsetY = 1;
+
+      const badgeBgGrad = ctx.createLinearGradient(placement.x, placement.y, placement.x + placement.w, placement.y + placement.h);
+      if (isLightBg) {
+        badgeBgGrad.addColorStop(0, '#ffffff');
+        badgeBgGrad.addColorStop(1, '#f1f5f9');
+      } else {
+        badgeBgGrad.addColorStop(0, '#0f172a');
+        badgeBgGrad.addColorStop(1, '#020617');
+      }
+      ctx.fillStyle = badgeBgGrad;
+      ctx.strokeStyle = badgeColor;
+      ctx.lineWidth = 1.0;
+      if (typeof (ctx as any).roundRect === 'function') {
+        ctx.beginPath();
+        (ctx as any).roundRect(placement.x, placement.y, placement.w, placement.h, 4);
+        ctx.fill();
+        ctx.stroke();
+      } else {
+        ctx.fillRect(placement.x, placement.y, placement.w, placement.h);
+        ctx.strokeRect(placement.x, placement.y, placement.w, placement.h);
+      }
+      ctx.shadowColor = 'transparent';
+
+      ctx.fillStyle = badgeColor;
+      ctx.fillRect(placement.x, placement.y, 3.0, placement.h);
+      const ledX = placement.x + 9;
+      ctx.fillRect(ledX - 1.2, placement.y + placement.h / 2 - 4, 2.4, 8);
+
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = isLightBg ? '#0f172a' : '#ffffff';
+      ctx.fillText(labelText, placement.x + 16, placement.y + placement.h / 2);
+      ctx.restore();
+    });
 
     ctx.restore();
   }

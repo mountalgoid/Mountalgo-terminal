@@ -160,8 +160,8 @@ export const ChartIndicatorsLegend: React.FC<ChartIndicatorsLegendProps> = ({
   if (indicators.showLiquidityHeatmap) {
     activeItems.push({
       key: 'showLiquidityHeatmap',
-      title: 'Liquidity Heatmap Depth',
-      label: 'Heatmap',
+      title: 'Orderflow',
+      label: 'Orderflow',
       valueStr: 'Bookmap V5.17',
       color: '#06b6d4',
       icon: <Flame size={12} className="text-cyan-400" />,

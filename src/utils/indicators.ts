@@ -87,6 +87,9 @@ export interface VolumeProfileDetailConfig {
   showHvnLvn: boolean; // Highlight High & Low volume nodes
   opacity: number; // Opacity (0.2 to 1.0)
   fixedRangeLength?: number; // Bars used by the Fixed Range Left Volume Profile (FRVP); 0 = all loaded bars
+  showFixedRangeEma?: boolean; // Show EMA Average Buy / Average Sell lines with period = fixedRangeLength
+  showImbalance?: boolean; // Highlight price rows where Buy or Sell volume dominates by imbalanceRatio
+  imbalanceRatio?: number; // Dominant side must be >= ratio x the other side (default 3.0)
 }
 
 export const DEFAULT_VOLUME_PROFILE_CONFIG: VolumeProfileDetailConfig = {
@@ -101,6 +104,9 @@ export const DEFAULT_VOLUME_PROFILE_CONFIG: VolumeProfileDetailConfig = {
   showHvnLvn: true,
   opacity: 0.85,
   fixedRangeLength: 0,
+  showFixedRangeEma: true,
+  showImbalance: true,
+  imbalanceRatio: 3.0,
 };
 
 export interface IndicatorSettings {

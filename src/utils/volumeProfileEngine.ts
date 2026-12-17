@@ -90,7 +90,7 @@ export function computeVolumeProfile(
 
   // Ultra-fine resolution: allow up to 400 discrete price rows so each node is as thin and
   // as precise as the chart's pixel grid permits (super detail + super accurate).
-  const clampedRows = Math.max(20, Math.min(400, Math.round(numRows) || 20));
+  const clampedRows = Math.max(20, Math.min(1600, Math.round(numRows) || 20));
   const rowHeight = (priceMax - priceMin) / clampedRows;
   const nodes: VolumeProfileNode[] = [];
 
@@ -421,6 +421,9 @@ export function renderVolumeProfileOverlay(params: VolumeProfileRenderContext): 
   const barMaxW = Math.max(14, vpWidth - 8);
   const isUpDown = baseConfig.colorMode === 'upDown';
   const isDelta = baseConfig.colorMode === 'delta';
+  const showImbalance = baseConfig.showImbalance !== false;
+  const imbalanceRatio = Math.max(1.1, baseConfig.imbalanceRatio ?? 3.0);
+  const imbalanceMinVol = data.maxVol * 0.02;
 
   // 1. Precision Stepped Micro-Histogram Bars (SOLID DI AREA VALUE, 0 OPACITY DI LUAR)
   data.nodes.forEach((node) => {
@@ -435,10 +438,10 @@ export function renderVolumeProfileOverlay(params: VolumeProfileRenderContext): 
     const inVa = Boolean(node.inValueArea);
     const isPocNode = Boolean(node.isPoc);
 
-    // Ultra-thin micro boxes: sub-pixel hairline gap (0.2px - 0.7px) so hundreds of nodes stay separated
-    const stepH = Math.max(0.9, Math.abs(yBot - yTop));
-    const gapPx = Math.max(0.2, Math.min(0.7, stepH * 0.22));
-    const nodeH = Math.max(0.75, stepH - gapPx);
+    // Thin micro boxes, same spacing rule as DOM/heatmap: 25% gap (max 0.35px), height capped 1.6px
+    const stepH = Math.max(0.5, Math.abs(yBot - yTop));
+    const gapPx = Math.max(0.08, Math.min(0.35, stepH * 0.25));
+    const nodeH = Math.max(0.35, Math.min(1.6, stepH - gapPx));
     // Half-pixel snapping keeps the thin boxes crisp without losing vertical accuracy
     const nodeY = Math.round((midY - nodeH / 2) * 2) / 2;
 
@@ -518,6 +521,25 @@ export function renderVolumeProfileOverlay(params: VolumeProfileRenderContext): 
       } else {
         ctx.fillStyle = outBullCol;
         ctx.fillRect(barX, nodeY, barW, nodeH);
+      }
+    }
+
+    // 1b. Imbalance marker: solid accent cap on rows where one side dominates by ratio
+    if (showImbalance && node.totalVol > 0) {
+      const isBuyImbalance = node.buyVol >= imbalanceMinVol && node.buyVol >= node.sellVol * imbalanceRatio;
+      const isSellImbalance = node.sellVol >= imbalanceMinVol && node.sellVol >= node.buyVol * imbalanceRatio;
+      if (isBuyImbalance || isSellImbalance) {
+        const imbColor = pocColor;
+        const capW = Math.max(2, Math.min(5, barW * 0.16));
+        const capH = Math.max(1.4, nodeH + 0.8);
+        const capY = midY - capH / 2;
+        // Extend the cap slightly past the outer tip so imbalance stays visible in every color mode.
+        const capX = isRightLayout ? barX - 1.5 : barX + barW - capW + 1.5;
+        ctx.save();
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = imbColor;
+        ctx.fillRect(capX, capY, capW, capH);
+        ctx.restore();
       }
     }
   });

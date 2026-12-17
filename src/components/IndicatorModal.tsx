@@ -245,7 +245,7 @@ export default function IndicatorModal({
     {
       key: 'showLiquidityHeatmap',
       configKey: 'liquidityHeatmapConfig',
-      title: 'Liquidity Heatmap Depth Overlay (Real-time Limit Density)',
+      title: 'Orderflow',
       description: 'Dynamic order book depth map rendering resting limit buy/sell density, historical depth trails, institutional resting walls, and liquidity absorption.',
       badge: 'ORDER FLOW PRO',
       category: 'orderflow',
@@ -803,6 +803,59 @@ export default function IndicatorModal({
                             />
                             <span>Highlight HVN/LVN</span>
                           </label>
+                          <label className="flex items-center gap-2 cursor-pointer text-[var(--color-text)]">
+                            <input
+                              type="checkbox"
+                              checked={localSettings.volumeProfileConfig.showFixedRangeEma !== false}
+                              onChange={(e) =>
+                                updateSubConfig('volumeProfileConfig', {
+                                  showFixedRangeEma: e.target.checked,
+                                })
+                              }
+                              className="rounded text-[#f59e0b] focus:ring-[#f59e0b]"
+                            />
+                            <span>EMA Average Buy/Sell</span>
+                          </label>
+                        </div>
+
+                        <div className="pt-2 border-t border-[var(--color-border)]/50 space-y-2">
+                          <div className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-4">
+                            <label className="flex items-center gap-2 cursor-pointer text-[var(--color-text)]">
+                              <input
+                                type="checkbox"
+                                checked={localSettings.volumeProfileConfig.showImbalance !== false}
+                                onChange={(e) =>
+                                  updateSubConfig('volumeProfileConfig', {
+                                    showImbalance: e.target.checked,
+                                  })
+                                }
+                                className="rounded text-[#f59e0b] focus:ring-[#f59e0b]"
+                              />
+                              <span>Highlight Imbalance (Buy/Sell)</span>
+                            </label>
+                            <div className="flex items-center gap-2 flex-1 min-w-[180px]">
+                              <span className="text-[var(--color-text-muted)] whitespace-nowrap">
+                                Ratio Imbalance ({(localSettings.volumeProfileConfig.imbalanceRatio ?? 3).toFixed(1)}x):
+                              </span>
+                              <input
+                                type="range"
+                                min="1.5"
+                                max="10"
+                                step="0.5"
+                                value={localSettings.volumeProfileConfig.imbalanceRatio ?? 3}
+                                disabled={localSettings.volumeProfileConfig.showImbalance === false}
+                                onChange={(e) =>
+                                  updateSubConfig('volumeProfileConfig', {
+                                    imbalanceRatio: parseFloat(e.target.value),
+                                  })
+                                }
+                                className="flex-1 accent-[#f59e0b] disabled:opacity-40"
+                              />
+                            </div>
+                          </div>
+                          <p className="text-[10px] text-[var(--color-text-muted)]">
+                            Menandai level harga yang volume Buy atau Sell-nya ≥ ratio kali sisi lawan. Default 3x.
+                          </p>
                         </div>
                       </div>
                     )}
@@ -1231,6 +1284,98 @@ export default function IndicatorModal({
                               </div>
                             </div>
                           )}
+
+                          {/* Left Volume Profile (FRVP) Fixed Range Config */}
+                          <div className="flex flex-col gap-2 p-2.5 bg-[var(--color-panel)]/80 border border-[var(--color-border)] rounded-sm text-xs">
+                            <span className="font-bold text-white flex items-center gap-1.5">
+                              <span>📐</span>
+                              <span>Left Volume Profile (FRVP) — Fixed Range</span>
+                            </span>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                              <div>
+                                <label className="text-[var(--color-text-muted)] block mb-1">
+                                  Ukuran Fixed Range ({localSettings.volumeProfileConfig?.fixedRangeLength ?? 0} bar):
+                                </label>
+                                <input
+                                  type="number"
+                                  min="0"
+                                  max="5000"
+                                  step="10"
+                                  value={localSettings.volumeProfileConfig?.fixedRangeLength ?? 0}
+                                  onChange={(e) =>
+                                    updateSubConfig('volumeProfileConfig', {
+                                      fixedRangeLength: Math.max(0, parseInt(e.target.value || '0', 10)),
+                                    })
+                                  }
+                                  className="w-full bg-[var(--color-panel)] border border-[var(--color-border)] rounded p-1.5 text-[var(--color-text)] font-medium"
+                                />
+                                <p className="text-[10px] text-[var(--color-text-muted)] mt-1">
+                                  Jumlah bar terakhir untuk profil. 0 = semua data termuat.
+                                </p>
+                                <label className="flex items-center gap-2 cursor-pointer text-[var(--color-text)] mt-2">
+                                  <input
+                                    type="checkbox"
+                                    checked={localSettings.volumeProfileConfig?.showFixedRangeEma !== false}
+                                    onChange={(e) =>
+                                      updateSubConfig('volumeProfileConfig', {
+                                        showFixedRangeEma: e.target.checked,
+                                      })
+                                    }
+                                    className="rounded text-[#f59e0b] focus:ring-[#f59e0b]"
+                                  />
+                                  <span>EMA Average Buy/Sell ({localSettings.volumeProfileConfig?.fixedRangeLength || 'semua bar'})</span>
+                                </label>
+                                <label className="flex items-center gap-2 cursor-pointer text-[var(--color-text)] mt-2">
+                                  <input
+                                    type="checkbox"
+                                    checked={localSettings.volumeProfileConfig?.showImbalance !== false}
+                                    onChange={(e) =>
+                                      updateSubConfig('volumeProfileConfig', {
+                                        showImbalance: e.target.checked,
+                                      })
+                                    }
+                                    className="rounded text-[#f59e0b] focus:ring-[#f59e0b]"
+                                  />
+                                  <span>Highlight Imbalance (Buy/Sell ≥ {(localSettings.volumeProfileConfig?.imbalanceRatio ?? 3).toFixed(1)}x)</span>
+                                </label>
+                                <div className="flex items-center gap-2 mt-1.5">
+                                  <span className="text-[10px] text-[var(--color-text-muted)] whitespace-nowrap">Ratio</span>
+                                  <input
+                                    type="range"
+                                    min="1.5"
+                                    max="10"
+                                    step="0.5"
+                                    value={localSettings.volumeProfileConfig?.imbalanceRatio ?? 3}
+                                    disabled={localSettings.volumeProfileConfig?.showImbalance === false}
+                                    onChange={(e) =>
+                                      updateSubConfig('volumeProfileConfig', {
+                                        imbalanceRatio: parseFloat(e.target.value),
+                                      })
+                                    }
+                                    className="w-full accent-[#f59e0b] disabled:opacity-40"
+                                  />
+                                </div>
+                              </div>
+                              <div>
+                                <label className="text-[var(--color-text-muted)] block mb-1">
+                                  Lebar Profil ({localSettings.volumeProfileConfig?.widthPercent ?? 18}%):
+                                </label>
+                                <input
+                                  type="range"
+                                  min="10"
+                                  max="35"
+                                  step="1"
+                                  value={localSettings.volumeProfileConfig?.widthPercent ?? 18}
+                                  onChange={(e) =>
+                                    updateSubConfig('volumeProfileConfig', {
+                                      widthPercent: parseInt(e.target.value, 10),
+                                    })
+                                  }
+                                  className="w-full accent-[#f59e0b]"
+                                />
+                              </div>
+                            </div>
+                          </div>
 
                           {/* Grid Toggles Section */}
                           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 pt-2.5 border-t border-[var(--color-border)]/60 text-xs">

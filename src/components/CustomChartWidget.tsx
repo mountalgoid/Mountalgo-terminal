@@ -3643,35 +3643,6 @@ export default function CustomChartWidget({
     }
     ctx.setLineDash([]);
 
-    // 2B. Real-Time Liquidity Heatmap Layer (Order Book & Limit Density Depth Matrix)
-    if (indicators.showLiquidityHeatmap && liquidityHeatmapData) {
-      renderLiquidityHeatmapLayer({
-        ctx,
-        data: liquidityHeatmapData,
-        settings: {
-          ...(indicators.liquidityHeatmapConfig || DEFAULT_HEATMAP_SETTINGS),
-          ecoMode: isAutoEcoModeRef.current || isDragging,
-        },
-        palette: currentPalette,
-        startIndex,
-        endIndex,
-        candleWidth,
-        chartWidth,
-        mainChartHeight,
-        fullHeight,
-        rightScaleWidth,
-        getX,
-        getY,
-        isDragging,
-        cleanMode: isCleanChartMode,
-        visibleCandles,
-        priceMin,
-        priceMax,
-        volumeProfileConfig: indicators.volumeProfileConfig,
-        currentPrice,
-      });
-    }
-
     // 3. Bookmap V5.17 Pro Watermark & Branding (Subtle & Non-Obtrusive)
     // Volume Histogram has been moved to a separate sub-window pane at the bottom
 
@@ -5056,6 +5027,123 @@ export default function CustomChartWidget({
           ctx.restore();
         }
       }
+    }
+
+    // 13. Render Drawings (filtered by layer visibility and sorted by z-index)
+    const filteredDrawings = hideDrawings
+      ? []
+      : drawings.filter((item) => getEffectiveDrawingVisibility(item, layersMap));
+
+    const sortedDrawings = sortDrawingsByZIndex(filteredDrawings, drawingLayers);
+
+    const drawingsToRender = currentDrawing
+      ? [...sortedDrawings, currentDrawing]
+      : sortedDrawings;
+
+    if (!hideDrawings) {
+      const renderContext: DrawingRenderContext = {
+        ctx,
+        utils,
+        palette: currentPalette as any,
+        timeframe,
+        useLocalTime,
+        formatTime: (t) => formatCrosshairTime(t, useLocalTime, timeframe),
+      };
+
+      drawingsToRender.forEach((item) => {
+        renderDrawingItem(item, renderContext);
+        if (item.type === 'alert') hasActiveAnimations = true;
+      });
+
+      // Render TradingView-style Selection Handles for Selected Drawing
+      if (selectedDrawingId) {
+        const selectedItem = drawings.find((d) => d.id === selectedDrawingId);
+        if (selectedItem && selectedItem.points.length > 0) {
+          renderSelectionHandles(ctx, selectedItem, utils);
+        }
+      }
+    }
+
+    // 13b. Institutional Absorption Diamond Markers on Tick Bars
+    if (['1T', '10T', '50T', '100T', 'tick'].includes(timeframe) && tickAbsorptions.length > 0) {
+      ctx.save();
+      for (const abs of tickAbsorptions) {
+        if (abs.barIndex < startIndex - 1 || abs.barIndex > endIndex + 1) continue;
+        const x = getX(abs.barIndex);
+        if (x < 0 || x > chartWidth) continue;
+
+        const isBull = abs.type === 'BULLISH_ABSORPTION';
+        const y = getY(abs.price);
+        const markerColor = isBull ? (currentPalette.bull || '#10b981') : (currentPalette.bear || '#ef4444');
+        const nodeY = isBull ? Math.min(mainChartHeight - 16, y + 14) : Math.max(16, y - 14);
+
+        // Glowing outer halo
+        ctx.beginPath();
+        ctx.arc(x, nodeY, 8, 0, Math.PI * 2);
+        ctx.fillStyle = `${markerColor}33`;
+        ctx.fill();
+
+        // High-contrast diamond node
+        ctx.beginPath();
+        const dSize = 5;
+        ctx.moveTo(x, nodeY - dSize);
+        ctx.lineTo(x + dSize, nodeY);
+        ctx.lineTo(x, nodeY + dSize);
+        ctx.lineTo(x - dSize, nodeY);
+        ctx.closePath();
+        ctx.fillStyle = markerColor;
+        ctx.fill();
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 1.0;
+        ctx.stroke();
+
+        // Label badge for readable bars
+        if (candleWidth >= 16) {
+          ctx.font = 'bold 8px monospace';
+          const label = isBull ? 'ABSORP BUY' : 'ABSORP SELL';
+          const tw = ctx.measureText(label).width;
+          const pillY = isBull ? nodeY + 11 : nodeY - 11;
+          ctx.fillStyle = 'rgba(10, 15, 25, 0.88)';
+          ctx.fillRect(x - tw / 2 - 3, pillY - 5, tw + 6, 10);
+          ctx.strokeStyle = markerColor;
+          ctx.lineWidth = 0.75;
+          ctx.strokeRect(x - tw / 2 - 3, pillY - 5, tw + 6, 10);
+          ctx.fillStyle = markerColor;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(label, x, pillY);
+        }
+      }
+      ctx.restore();
+    }
+
+    // 2B. Real-Time Liquidity Heatmap Layer (Order Book & Limit Density Depth Matrix)
+    if (indicators.showLiquidityHeatmap && liquidityHeatmapData) {
+      renderLiquidityHeatmapLayer({
+        ctx,
+        data: liquidityHeatmapData,
+        settings: {
+          ...(indicators.liquidityHeatmapConfig || DEFAULT_HEATMAP_SETTINGS),
+          ecoMode: isAutoEcoModeRef.current || isDragging,
+        },
+        palette: currentPalette,
+        startIndex,
+        endIndex,
+        candleWidth,
+        chartWidth,
+        mainChartHeight,
+        fullHeight,
+        rightScaleWidth,
+        getX,
+        getY,
+        isDragging,
+        cleanMode: isCleanChartMode,
+        visibleCandles,
+        priceMin,
+        priceMax,
+        volumeProfileConfig: indicators.volumeProfileConfig,
+        currentPrice,
+      });
     }
 
     // 8. Dedicated Volume Profile (VPVR Horizontal Nodes) Overlay & Main VP
@@ -7015,94 +7103,6 @@ export default function CustomChartWidget({
       ctx.restore();
     }
 
-    // 13. Render Drawings (filtered by layer visibility and sorted by z-index)
-    const filteredDrawings = hideDrawings
-      ? []
-      : drawings.filter((item) => getEffectiveDrawingVisibility(item, layersMap));
-
-    const sortedDrawings = sortDrawingsByZIndex(filteredDrawings, drawingLayers);
-
-    const drawingsToRender = currentDrawing
-      ? [...sortedDrawings, currentDrawing]
-      : sortedDrawings;
-
-    if (!hideDrawings) {
-      const renderContext: DrawingRenderContext = {
-        ctx,
-        utils,
-        palette: currentPalette as any,
-        timeframe,
-        useLocalTime,
-        formatTime: (t) => formatCrosshairTime(t, useLocalTime, timeframe),
-      };
-
-      drawingsToRender.forEach((item) => {
-        renderDrawingItem(item, renderContext);
-        if (item.type === 'alert') hasActiveAnimations = true;
-      });
-
-      // Render TradingView-style Selection Handles for Selected Drawing
-      if (selectedDrawingId) {
-        const selectedItem = drawings.find((d) => d.id === selectedDrawingId);
-        if (selectedItem && selectedItem.points.length > 0) {
-          renderSelectionHandles(ctx, selectedItem, utils);
-        }
-      }
-    }
-
-    // 13b. Institutional Absorption Diamond Markers on Tick Bars
-    if (['1T', '10T', '50T', '100T', 'tick'].includes(timeframe) && tickAbsorptions.length > 0) {
-      ctx.save();
-      for (const abs of tickAbsorptions) {
-        if (abs.barIndex < startIndex - 1 || abs.barIndex > endIndex + 1) continue;
-        const x = getX(abs.barIndex);
-        if (x < 0 || x > chartWidth) continue;
-
-        const isBull = abs.type === 'BULLISH_ABSORPTION';
-        const y = getY(abs.price);
-        const markerColor = isBull ? (currentPalette.bull || '#10b981') : (currentPalette.bear || '#ef4444');
-        const nodeY = isBull ? Math.min(mainChartHeight - 16, y + 14) : Math.max(16, y - 14);
-
-        // Glowing outer halo
-        ctx.beginPath();
-        ctx.arc(x, nodeY, 8, 0, Math.PI * 2);
-        ctx.fillStyle = `${markerColor}33`;
-        ctx.fill();
-
-        // High-contrast diamond node
-        ctx.beginPath();
-        const dSize = 5;
-        ctx.moveTo(x, nodeY - dSize);
-        ctx.lineTo(x + dSize, nodeY);
-        ctx.lineTo(x, nodeY + dSize);
-        ctx.lineTo(x - dSize, nodeY);
-        ctx.closePath();
-        ctx.fillStyle = markerColor;
-        ctx.fill();
-        ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = 1.0;
-        ctx.stroke();
-
-        // Label badge for readable bars
-        if (candleWidth >= 16) {
-          ctx.font = 'bold 8px monospace';
-          const label = isBull ? 'ABSORP BUY' : 'ABSORP SELL';
-          const tw = ctx.measureText(label).width;
-          const pillY = isBull ? nodeY + 11 : nodeY - 11;
-          ctx.fillStyle = 'rgba(10, 15, 25, 0.88)';
-          ctx.fillRect(x - tw / 2 - 3, pillY - 5, tw + 6, 10);
-          ctx.strokeStyle = markerColor;
-          ctx.lineWidth = 0.75;
-          ctx.strokeRect(x - tw / 2 - 3, pillY - 5, tw + 6, 10);
-          ctx.fillStyle = markerColor;
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.fillText(label, x, pillY);
-        }
-      }
-      ctx.restore();
-    }
-
     // 14. TOPMOST RENDER PASS: Both Left & Right Volume Profiles rendered on top of all chart objects
     if (indicators.showLiquidityHeatmap && liquidityHeatmapData) {
       renderTopmostVolumeProfiles({
@@ -7120,6 +7120,7 @@ export default function CustomChartWidget({
         isClean: isCleanChartMode,
         visibleCandles,
         allCandles: candles,
+        footprintData,
         priceMin,
         priceMax,
         volumeProfileConfig: indicators.volumeProfileConfig,
