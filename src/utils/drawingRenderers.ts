@@ -1269,8 +1269,9 @@ export function renderDrawingItem(
       const p2 = item.points[1];
       const x2 = p2 ? Math.max(x1 + 24, getXFromTime(p2.time)) : x1 + (item.lineWidth ? item.lineWidth * 90 : 180);
 
-      // Smart fallback ONLY if missing or NaN
-      const fallbackSpan = utils.priceRange > 0 ? Math.min(entryPrice * 0.015, utils.priceRange * 0.1) : entryPrice * 0.01;
+      // Smart fallback ONLY if missing or NaN; use price-relative span so SL/TP
+      // do not explode when the chart is zoomed out (priceRange can be huge).
+      const fallbackSpan = entryPrice * 0.008;
 
       let tpPrice = item.riskReward?.takeProfit;
       let slPrice = item.riskReward?.stopLoss;
@@ -1283,18 +1284,20 @@ export function renderDrawingItem(
       }
 
       const entryY = getY(entryPrice);
-      const tpY = getY(tpPrice);
-      const slY = getY(slPrice);
+      let tpY = getY(tpPrice);
+      let slY = getY(slPrice);
 
-      const tpBoxHeight = Math.abs(entryY - tpY);
-      const slBoxHeight = Math.abs(slY - entryY);
       const boxWidth = Math.max(16, x2 - x1);
 
       const bullColor = palette.bull || '#089981';
       const bearColor = palette.bear || '#f23645';
 
-      // 1. Take Profit Zone (Green) - Above Entry
-      const tpTopY = Math.min(entryY, tpY);
+      // 1. Take Profit Zone (Green) - Above Entry, anchored at entry line so the
+      // box never detaches from entry; height is a FIXED pixel size (not based
+      // on visible chart height) and capped so it never fills the chart.
+      const fixedMaxBoxHeight = 64;
+      const tpBoxHeight = Math.min(Math.abs(entryY - tpY), fixedMaxBoxHeight);
+      const tpTopY = entryY - tpBoxHeight;
       ctx.fillStyle = `${bullColor}26`;
       ctx.beginPath();
       ctx.roundRect(x1, tpTopY, boxWidth, tpBoxHeight, [4, 4, 0, 0]);
@@ -1303,8 +1306,9 @@ export function renderDrawingItem(
       ctx.lineWidth = 1.5;
       ctx.stroke();
 
-      // 2. Stop Loss Zone (Red) - Below Entry
-      const slTopY = Math.min(entryY, slY);
+      // 2. Stop Loss Zone (Red) - Below Entry, anchored at entry line.
+      const slBoxHeight = Math.min(Math.abs(slY - entryY), fixedMaxBoxHeight);
+      const slTopY = entryY;
       ctx.fillStyle = `${bearColor}26`;
       ctx.beginPath();
       ctx.roundRect(x1, slTopY, boxWidth, slBoxHeight, [0, 0, 4, 4]);
@@ -1326,7 +1330,7 @@ export function renderDrawingItem(
       // 4. Drag Handles with Glowing Auras for Effortless Grabbing
       const midX = (x1 + x2) / 2;
 
-      // TP Handle (Top center)
+      // TP Handle (above entry) — uses real SL/TP price so drag stays accurate
       ctx.fillStyle = `${bullColor}40`;
       ctx.beginPath();
       ctx.arc(midX, tpY, 10, 0, Math.PI * 2);
@@ -1339,7 +1343,7 @@ export function renderDrawingItem(
       ctx.fill();
       ctx.stroke();
 
-      // SL Handle (Bottom center)
+      // SL Handle (below entry) — uses real SL/TP price so drag stays accurate
       ctx.fillStyle = `${bearColor}40`;
       ctx.beginPath();
       ctx.arc(midX, slY, 10, 0, Math.PI * 2);
@@ -1400,8 +1404,9 @@ export function renderDrawingItem(
       const p2 = item.points[1];
       const x2 = p2 ? Math.max(x1 + 24, getXFromTime(p2.time)) : x1 + (item.lineWidth ? item.lineWidth * 90 : 180);
 
-      // Smart fallback ONLY if missing or NaN
-      const fallbackSpan = utils.priceRange > 0 ? Math.min(entryPrice * 0.015, utils.priceRange * 0.1) : entryPrice * 0.01;
+      // Smart fallback ONLY if missing or NaN; use price-relative span so SL/TP
+      // do not explode when the chart is zoomed out (priceRange can be huge).
+      const fallbackSpan = entryPrice * 0.008;
 
       let tpPrice = item.riskReward?.takeProfit;
       let slPrice = item.riskReward?.stopLoss;
@@ -1417,15 +1422,15 @@ export function renderDrawingItem(
       const slY = getY(slPrice);
       const tpY = getY(tpPrice);
 
-      const slBoxHeight = Math.abs(entryY - slY);
-      const tpBoxHeight = Math.abs(tpY - entryY);
       const boxWidth = Math.max(16, x2 - x1);
 
       const bullColor = palette.bull || '#089981';
       const bearColor = palette.bear || '#f23645';
 
-      // 1. Stop Loss Zone (Red) - Above Entry
-      const slTopY = Math.min(entryY, slY);
+      // 1. Stop Loss Zone (Red) - Above Entry, anchored at entry line, fixed height.
+      const fixedMaxBoxHeight = 64;
+      const slBoxHeight = Math.min(Math.abs(entryY - slY), fixedMaxBoxHeight);
+      const slTopY = entryY - slBoxHeight;
       ctx.fillStyle = `${bearColor}26`;
       ctx.beginPath();
       ctx.roundRect(x1, slTopY, boxWidth, slBoxHeight, [4, 4, 0, 0]);
@@ -1434,8 +1439,9 @@ export function renderDrawingItem(
       ctx.lineWidth = 1.5;
       ctx.stroke();
 
-      // 2. Take Profit Zone (Green) - Below Entry
-      const tpTopY = Math.min(entryY, tpY);
+      // 2. Take Profit Zone (Green) - Below Entry, anchored at entry line, fixed height.
+      const tpBoxHeight = Math.min(Math.abs(tpY - entryY), fixedMaxBoxHeight);
+      const tpTopY = entryY;
       ctx.fillStyle = `${bullColor}26`;
       ctx.beginPath();
       ctx.roundRect(x1, tpTopY, boxWidth, tpBoxHeight, [0, 0, 4, 4]);
@@ -1457,7 +1463,7 @@ export function renderDrawingItem(
       // 4. Drag Handles with Glowing Auras for Effortless Grabbing
       const midX = (x1 + x2) / 2;
 
-      // SL Handle (Top center)
+      // SL Handle (above entry) — uses real SL/TP price so drag stays accurate
       ctx.fillStyle = `${bearColor}40`;
       ctx.beginPath();
       ctx.arc(midX, slY, 10, 0, Math.PI * 2);
@@ -1470,7 +1476,7 @@ export function renderDrawingItem(
       ctx.fill();
       ctx.stroke();
 
-      // TP Handle (Bottom center)
+      // TP Handle (below entry) — uses real SL/TP price so drag stays accurate
       ctx.fillStyle = `${bullColor}40`;
       ctx.beginPath();
       ctx.arc(midX, tpY, 10, 0, Math.PI * 2);

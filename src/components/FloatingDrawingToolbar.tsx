@@ -3,7 +3,7 @@ import { DrawingToolType } from '../utils/drawingTools';
 import { 
   Crosshair, Slash, Minus, Grid, Ruler, Trash2, Magnet, Camera, Undo2, 
   Lock, Unlock, Eye, EyeOff, Check, Pin, GripVertical, ChevronDown, 
-  Sparkles, Compass, Minimize2, Maximize2, Plus, X, Search, RotateCcw,
+  Sparkles, Compass, Minimize2, Maximize2, Plus, X, Search, RotateCcw, Redo2,
   PenTool, FolderOpen, Layers
 } from 'lucide-react';
 import { useTheme } from '../context/ThemeContext';
@@ -23,6 +23,9 @@ export interface FloatingDrawingToolbarProps {
   onToggleAlignToExistingDrawings?: () => void;
   onClearDrawings: () => void;
   onUndoDrawing: () => void;
+  onRedoDrawing?: () => void;
+  canUndo?: boolean;
+  canRedo?: boolean;
   onTakeSnapshot: () => void;
   drawingsCount: number;
   drawingColor: string;
@@ -69,6 +72,9 @@ export default function FloatingDrawingToolbar({
   onToggleAlignToExistingDrawings,
   onClearDrawings,
   onUndoDrawing,
+  onRedoDrawing,
+  canUndo = true,
+  canRedo = false,
   onTakeSnapshot,
   drawingsCount,
   drawingColor,
@@ -492,10 +498,25 @@ export default function FloatingDrawingToolbar({
                 </button>
               )}
 
-              {/* Undo */}
+              {/* Undo / Redo */}
               {drawingsCount > 0 && (
-                <button onClick={onUndoDrawing} title="Undo" className={`${toolBtnClass} text-[var(--color-text-muted)] border-transparent hover:text-[var(--color-text)]`}>
+                <button
+                  onClick={onUndoDrawing}
+                  disabled={!canUndo}
+                  title="Undo (Ctrl+Z)"
+                  className={`${toolBtnClass} border-transparent ${canUndo ? 'text-[var(--color-text-muted)] hover:text-[var(--color-text)]' : 'text-[var(--color-text-muted)] opacity-30 cursor-not-allowed'}`}
+                >
                   <Undo2 size={15} />
+                </button>
+              )}
+              {onRedoDrawing && (
+                <button
+                  onClick={onRedoDrawing}
+                  disabled={!canRedo}
+                  title="Redo (Ctrl+Shift+Z / Ctrl+Y)"
+                  className={`${toolBtnClass} border-transparent ${canRedo ? 'text-[var(--color-text-muted)] hover:text-[var(--color-text)]' : 'text-[var(--color-text-muted)] opacity-30 cursor-not-allowed'}`}
+                >
+                  <Redo2 size={15} />
                 </button>
               )}
 
@@ -809,10 +830,25 @@ export default function FloatingDrawingToolbar({
                 </button>
               )}
 
-              {/* Undo */}
+              {/* Undo / Redo */}
               {drawingsCount > 0 && (
-                <button onClick={onUndoDrawing} title="Undo" className="w-7 h-7 sm:w-8 sm:h-8 rounded-md flex items-center justify-center text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-hover)] cursor-pointer transition-colors">
+                <button
+                  onClick={onUndoDrawing}
+                  disabled={!canUndo}
+                  title="Undo (Ctrl+Z)"
+                  className={`w-7 h-7 sm:w-8 sm:h-8 rounded-md flex items-center justify-center transition-colors ${canUndo ? 'text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-hover)] cursor-pointer' : 'text-[var(--color-text-muted)] opacity-30 cursor-not-allowed'}`}
+                >
                   <Undo2 size={14} />
+                </button>
+              )}
+              {onRedoDrawing && (
+                <button
+                  onClick={onRedoDrawing}
+                  disabled={!canRedo}
+                  title="Redo (Ctrl+Shift+Z / Ctrl+Y)"
+                  className={`w-7 h-7 sm:w-8 sm:h-8 rounded-md flex items-center justify-center transition-colors ${canRedo ? 'text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-hover)] cursor-pointer' : 'text-[var(--color-text-muted)] opacity-30 cursor-not-allowed'}`}
+                >
+                  <Redo2 size={14} />
                 </button>
               )}
 
@@ -960,7 +996,7 @@ export default function FloatingDrawingToolbar({
               <Compass size={13} className="text-purple-500" />
               <span className="text-[var(--color-text)] text-[11px]">Kunci Sudut (0°/45°/90°)</span>
             </div>
-            <button onClick={onToggleSmartAngleSnap} className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase transition-colors cursor-pointer ${smartAngleSnap ? '`bg-[${palette.poc}20]` text-purple-500 border border-purple-500/40' : 'bg-[var(--color-hover)] text-[var(--color-text-muted)] border border-[var(--color-border)]'}`}>
+            <button onClick={onToggleSmartAngleSnap} className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase transition-colors cursor-pointer ${smartAngleSnap ? 'text-purple-500 border border-purple-500/40' : 'bg-[var(--color-hover)] text-[var(--color-text-muted)] border border-[var(--color-border)]'}`}>
               {smartAngleSnap ? 'ON' : 'OFF'}
             </button>
           </div>
@@ -1165,7 +1201,7 @@ function MobileMagnetMenuPopover({
       </div>
       <div className="flex items-center justify-between py-1 border-t border-[var(--color-border)] pt-2">
         <span className="text-[var(--color-text)] text-[12px]">Kunci Sudut (0°/45°/90°)</span>
-        <button onClick={onToggleSmartAngleSnap} className={`min-w-[48px] px-2 py-1.5 rounded text-[10px] font-bold uppercase transition-colors cursor-pointer ${smartAngleSnap ? '`bg-[${palette.poc}20]` text-purple-500 border border-purple-500/40' : 'bg-[var(--color-hover)] text-[var(--color-text-muted)] border border-[var(--color-border)]'}`}>
+        <button onClick={onToggleSmartAngleSnap} className={`min-w-[48px] px-2 py-1.5 rounded text-[10px] font-bold uppercase transition-colors cursor-pointer ${smartAngleSnap ? 'text-purple-500 border border-purple-500/40' : 'bg-[var(--color-hover)] text-[var(--color-text-muted)] border border-[var(--color-border)]'}`}>
           {smartAngleSnap ? 'ON' : 'OFF'}
         </button>
       </div>

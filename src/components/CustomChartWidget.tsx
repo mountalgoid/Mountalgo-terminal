@@ -67,6 +67,7 @@ import { IndicatorSettings,
 import { computeVolumeProfile, renderVolumeProfileOverlay, VolumeProfileResult, getContrastTextColor } from '../utils/volumeProfileEngine';
 import { generateFootprintData, FootprintCandleData } from '../utils/footprints';
 import { DrawingToolType, DrawingItem, FIBONACCI_LEVELS, getToolRequiredPoints, getToolInstruction, DRAWING_TOOLS_METADATA } from '../utils/drawingTools';
+import { getToolDef } from '../utils/drawingToolbarGroups';
 import { formatVol } from '../utils/numberFormatters';
 import { TimezoneSelector } from './TimezoneSelector';
 import { MarketSessionsOverlay } from './MarketSessionsOverlay';
@@ -1606,6 +1607,118 @@ export default function CustomChartWidget({
       localStorage.setItem('mountalgo_drawings', JSON.stringify(drawings));
     } catch {}
   }, [id, activeSymbol, drawings]);
+
+  // Drawing history (undo/redo), clipboard and shared duplicate helper
+  const drawingsRef = useRef<DrawingItem[]>(drawings);
+  drawingsRef.current = drawings;
+  const drawingHistoryRef = useRef<{ past: DrawingItem[][]; future: DrawingItem[][]; committed: string }>({
+    past: [],
+    future: [],
+    committed: JSON.stringify(drawings),
+  });
+  const drawingHistoryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const drawingClipboardRef = useRef<DrawingItem | null>(null);
+  const [drawingHistoryVersion, setDrawingHistoryVersion] = useState(0);
+
+  const cloneDrawingWithOffset = useCallback((source: DrawingItem, priceOffsetRatio: number, newId?: string): DrawingItem => {
+    const offsetPrice = (p: number) => p * (1 + priceOffsetRatio);
+    return {
+      ...source,
+      id: newId || `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      locked: false,
+      points: source.points.map((pt) => ({ ...pt, price: offsetPrice(pt.price) })),
+      pathPoints: source.pathPoints ? source.pathPoints.map((pt) => ({ ...pt, price: offsetPrice(pt.price) })) : undefined,
+      riskReward: source.riskReward
+        ? {
+            ...source.riskReward,
+            takeProfit: offsetPrice(source.riskReward.takeProfit),
+            stopLoss: offsetPrice(source.riskReward.stopLoss),
+          }
+        : undefined,
+    };
+  }, []);
+
+  const commitDrawingHistory = useCallback(() => {
+    if (drawingHistoryTimerRef.current) {
+      clearTimeout(drawingHistoryTimerRef.current);
+      drawingHistoryTimerRef.current = null;
+    }
+    const current = JSON.stringify(drawingsRef.current);
+    const hist = drawingHistoryRef.current;
+    if (current === hist.committed) return;
+    hist.past.push(JSON.parse(hist.committed));
+    if (hist.past.length > 50) hist.past.shift();
+    hist.committed = current;
+    hist.future = [];
+    setDrawingHistoryVersion((v) => v + 1);
+  }, []);
+
+  useEffect(() => {
+    const current = JSON.stringify(drawings);
+    if (current === drawingHistoryRef.current.committed) return;
+    if (drawingHistoryTimerRef.current) clearTimeout(drawingHistoryTimerRef.current);
+    drawingHistoryTimerRef.current = setTimeout(() => {
+      drawingHistoryTimerRef.current = null;
+      commitDrawingHistory();
+    }, 220);
+    return () => {
+      if (drawingHistoryTimerRef.current) {
+        clearTimeout(drawingHistoryTimerRef.current);
+        drawingHistoryTimerRef.current = null;
+      }
+    };
+  }, [drawings, commitDrawingHistory]);
+
+  const handleUndoDrawing = useCallback(() => {
+    if (drawingHistoryTimerRef.current) {
+      clearTimeout(drawingHistoryTimerRef.current);
+      drawingHistoryTimerRef.current = null;
+    }
+    const hist = drawingHistoryRef.current;
+    const current = JSON.stringify(drawingsRef.current);
+    if (current !== hist.committed) {
+      // Pending change not yet committed: discard it first
+      hist.future.push(JSON.parse(current));
+      const prev = JSON.parse(hist.committed);
+      drawingsRef.current = prev;
+      setDrawings(prev);
+      setSelectedDrawingId(null);
+      setDrawingHistoryVersion((v) => v + 1);
+      return;
+    }
+    if (hist.past.length === 0) return;
+    const prev = hist.past.pop() as DrawingItem[];
+    hist.future.push(JSON.parse(current));
+    hist.committed = JSON.stringify(prev);
+    drawingsRef.current = prev;
+    setDrawings(prev);
+    setSelectedDrawingId(null);
+    setDrawingHistoryVersion((v) => v + 1);
+  }, []);
+
+  const handleRedoDrawing = useCallback(() => {
+    const hist = drawingHistoryRef.current;
+    if (hist.future.length === 0) return;
+    if (drawingHistoryTimerRef.current) {
+      clearTimeout(drawingHistoryTimerRef.current);
+      drawingHistoryTimerRef.current = null;
+    }
+    const next = hist.future.pop() as DrawingItem[];
+    hist.past.push(JSON.parse(hist.committed));
+    hist.committed = JSON.stringify(next);
+    drawingsRef.current = next;
+    setDrawings(next);
+    setSelectedDrawingId(null);
+    setDrawingHistoryVersion((v) => v + 1);
+  }, []);
+
+  const duplicateSelectedDrawing = useCallback(() => {
+    const sel = drawingsRef.current.find((d) => d.id === selectedDrawingId);
+    if (!sel) return;
+    const cloned = cloneDrawingWithOffset(sel, 0.004);
+    setDrawings((prev) => [...prev, cloned]);
+    setSelectedDrawingId(cloned.id);
+  }, [selectedDrawingId, cloneDrawingWithOffset]);
 
   // Listen for AI Trade Setup Application (Tandai Level di Chart)
   useEffect(() => {
@@ -9338,16 +9451,54 @@ export default function CustomChartWidget({
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd') {
         if (selectedDrawingId) {
           e.preventDefault();
-          const sel = drawings.find((d) => d.id === selectedDrawingId);
-          if (sel) {
-            const cloned: DrawingItem = {
-              ...sel,
-              id: Date.now().toString(),
-              points: sel.points.map((p) => ({ ...p, price: p.price * 1.002 })),
-            };
-            setDrawings((prev) => [...prev, cloned]);
-            setSelectedDrawingId(cloned.id);
-          }
+          commitDrawingHistory();
+          duplicateSelectedDrawing();
+        }
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c') {
+        const sel = drawingsRef.current.find((d) => d.id === selectedDrawingId);
+        if (sel) {
+          e.preventDefault();
+          drawingClipboardRef.current = JSON.parse(JSON.stringify(sel));
+        }
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v') {
+        const clip = drawingClipboardRef.current;
+        if (clip) {
+          e.preventDefault();
+          const cloned = cloneDrawingWithOffset(clip, 0.004);
+          setDrawings((prev) => [...prev, cloned]);
+          setSelectedDrawingId(cloned.id);
+        }
+      } else if (e.altKey && ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) {
+        const sel = drawingsRef.current.find((d) => d.id === selectedDrawingId);
+        const locked = sel ? getEffectiveDrawingLocked(sel, layersMap, isLockedDrawings) : false;
+        if (sel && !locked) {
+          e.preventDefault();
+          const priceStep = e.shiftKey ? 0.005 : 0.001;
+          const dir = e.key === 'ArrowUp' ? 1 : e.key === 'ArrowDown' ? -1 : 0;
+          const lastCandle = candles[candles.length - 1];
+          const prevCandle = candles[candles.length - 2];
+          const tfMs = Math.max(1000, (lastCandle && prevCandle ? lastCandle.time - prevCandle.time : 60000) || 60000);
+          const timeStep = dir === 0 ? (e.key === 'ArrowRight' ? 1 : -1) * tfMs * (e.shiftKey ? 3 : 1) : 0;
+          const priceMul = 1 + dir * priceStep;
+          setDrawings((prev) =>
+            prev.map((d) =>
+              d.id === sel.id
+                ? {
+                    ...d,
+                    points: d.points.map((pt) => ({
+                      ...pt,
+                      price: dir ? pt.price * priceMul : pt.price,
+                      time: timeStep ? pt.time + timeStep : pt.time,
+                    })),
+                    pathPoints: d.pathPoints?.map((pt) => ({
+                      ...pt,
+                      price: dir ? pt.price * priceMul : pt.price,
+                      time: timeStep ? pt.time + timeStep : pt.time,
+                    })),
+                  }
+                : d
+            )
+          );
         }
       } else if (e.key === 'ArrowLeft') {
         e.preventDefault();
@@ -9407,7 +9558,14 @@ export default function CustomChartWidget({
         }
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
         e.preventDefault();
-        setDrawings((prev) => prev.slice(0, -1));
+        if (e.shiftKey) {
+          handleRedoDrawing();
+        } else {
+          handleUndoDrawing();
+        }
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
+        e.preventDefault();
+        handleRedoDrawing();
       } else if (e.altKey && e.key.toLowerCase() === 'h') {
         e.preventDefault();
         if (crosshairRef.current.active) {
@@ -9490,7 +9648,7 @@ export default function CustomChartWidget({
       window.removeEventListener('keydown', handleKeyDown);
       window.removeEventListener('keyup', handleKeyUp);
     };
-  }, [selectedDrawingId, drawings.length, drawingColor, getCoordinateUtils, candles.length, setIndicators]);
+  }, [selectedDrawingId, drawings.length, drawingColor, getCoordinateUtils, candles.length, setIndicators, layersMap, isLockedDrawings, candles, handleUndoDrawing, handleRedoDrawing, duplicateSelectedDrawing, cloneDrawingWithOffset, commitDrawingHistory]);
 
   // Mouse & Pointer Interactions (TradingView-style 2D Smooth Pan, Zoom-at-cursor, Drag Drawing/Handles & Scale Dragging)
   const handleMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
@@ -12796,18 +12954,7 @@ export default function CustomChartWidget({
               }}
               onOpenTemplates={() => setIsTemplatesModalOpen(true)}
               onOpenLayers={() => setIsLayerManagerOpen(true)}
-              onDuplicate={() => {
-                const selected = drawings.find((d) => d.id === selectedDrawingId);
-                if (selected) {
-                  const cloned: DrawingItem = {
-                    ...selected,
-                    id: Date.now().toString(),
-                    points: selected.points.map((p) => ({ ...p, price: p.price * 1.002 })),
-                  };
-                  setDrawings((prev) => [...prev, cloned]);
-                  setSelectedDrawingId(cloned.id);
-                }
-              }}
+              onDuplicate={duplicateSelectedDrawing}
               onDelete={() => {
                 const drawing = drawings.find((d) => d.id === selectedDrawingId);
                 if (drawing && !getEffectiveDrawingLocked(drawing, layersMap, isLockedDrawings)) {
@@ -12849,7 +12996,10 @@ export default function CustomChartWidget({
                 setDrawings(prev => prev.filter(d => getEffectiveDrawingLocked(d, layersMap, isLockedDrawings)));
                 setCurrentDrawing(null);
               }}
-              onUndoDrawing={() => setDrawings((prev) => prev.slice(0, -1))}
+              onUndoDrawing={handleUndoDrawing}
+              onRedoDrawing={handleRedoDrawing}
+              canUndo={drawingHistoryRef.current.past.length > 0 || JSON.stringify(drawings) !== drawingHistoryRef.current.committed}
+              canRedo={drawingHistoryRef.current.future.length > 0}
               onTakeSnapshot={takeSnapshot}
               drawingsCount={drawings.length}
               drawingColor={drawingColor}
@@ -13291,54 +13441,101 @@ export default function CustomChartWidget({
                 }}
                 className="fixed z-[99999] w-52 bg-[var(--color-panel)] border border-[var(--color-border)] rounded-lg shadow-2xl py-1 text-xs text-[var(--color-text)] font-sans backdrop-blur-md overflow-y-auto max-h-[80vh] scrollbar-thin"
               >
-              {contextMenu.drawingId ? (
+              {contextMenu.drawingId ? (() => {
+                const ctxDrawing = drawings.find((d) => d.id === contextMenu.drawingId);
+                const ctxLocked = ctxDrawing ? getEffectiveDrawingLocked(ctxDrawing, layersMap, isLockedDrawings) : false;
+                const ctxLayerLocked = ctxDrawing ? Boolean(layersMap.get(ctxDrawing.layerId || 'layer_default')?.locked) : false;
+                return (
                 <>
+                  <div className="px-4 py-1.5 text-[9.5px] font-mono font-bold uppercase tracking-wider text-[var(--color-text-muted)] border-b border-[var(--color-border)] mb-1 truncate">
+                    {ctxDrawing ? getToolDef(ctxDrawing.type)?.name || ctxDrawing.type : 'Gambar'}
+                  </div>
                   <button
                     onClick={() => {
-                      const selected = drawings.find((d) => d.id === contextMenu.drawingId);
-                      if (selected && !getEffectiveDrawingLocked(selected, layersMap, isLockedDrawings)) {
-                        setDrawingForSettings(selected);
+                      if (ctxDrawing && !ctxLocked) {
+                        setDrawingForSettings(ctxDrawing);
                         setIsDrawingSettingsOpen(true);
                       }
                       setContextMenu(null);
                     }}
-                    className="w-full text-left px-4 py-2.5 hover:bg-[var(--color-hover)] text-[var(--color-text)] transition-colors flex items-center justify-between cursor-pointer"
+                    disabled={ctxLocked}
+                    className={`w-full text-left px-4 py-2 transition-colors flex items-center justify-between gap-2 ${ctxLocked ? 'opacity-40 cursor-not-allowed' : 'hover:bg-[var(--color-hover)] cursor-pointer'}`}
                   >
                     <span>Pengaturan Gambar...</span>
+                    <span className="text-[10px] font-mono text-[var(--color-text-muted)]">⚙</span>
                   </button>
                   <button
                     onClick={() => {
-                      const selected = drawings.find((d) => d.id === contextMenu.drawingId);
-                      if (selected && !getEffectiveDrawingLocked(selected, layersMap, isLockedDrawings)) {
-                        const newDrawing = { ...selected, id: Math.random().toString(36).substr(2, 9) };
-                        // offset points slightly for visibility
-                        newDrawing.points = newDrawing.points.map(p => ({ ...p, price: p.price * 1.001 }));
+                      if (ctxDrawing && !ctxLocked) {
+                        const newDrawing = cloneDrawingWithOffset(ctxDrawing, 0.002);
                         setDrawings(prev => [...prev, newDrawing]);
                         setSelectedDrawingId(newDrawing.id);
+                        commitDrawingHistory();
                       }
                       setContextMenu(null);
                     }}
-                    className="w-full text-left px-4 py-2.5 hover:bg-[var(--color-hover)] text-[var(--color-text)] transition-colors flex items-center justify-between cursor-pointer"
+                    disabled={ctxLocked}
+                    className={`w-full text-left px-4 py-2 transition-colors flex items-center justify-between gap-2 ${ctxLocked ? 'opacity-40 cursor-not-allowed' : 'hover:bg-[var(--color-hover)] cursor-pointer'}`}
                   >
                     <span>Duplikat (Clone)</span>
+                    <span className="text-[10px] font-mono text-[var(--color-text-muted)]">Ctrl+D</span>
+                  </button>
+                  <button
+                    onClick={() => {
+                      if (ctxDrawing) {
+                        drawingClipboardRef.current = JSON.parse(JSON.stringify(ctxDrawing));
+                      }
+                      setContextMenu(null);
+                    }}
+                    className="w-full text-left px-4 py-2 hover:bg-[var(--color-hover)] transition-colors flex items-center justify-between gap-2 cursor-pointer"
+                  >
+                    <span>Salin (Copy)</span>
+                    <span className="text-[10px] font-mono text-[var(--color-text-muted)]">Ctrl+C</span>
+                  </button>
+                  <button
+                    onClick={() => {
+                      if (ctxDrawing) {
+                        setDrawings(prev => prev.map(d => d.id === ctxDrawing.id ? { ...d, locked: !d.locked } : d));
+                        setContextMenu(null);
+                      }
+                    }}
+                    disabled={ctxLayerLocked && !ctxDrawing?.locked}
+                    className={`w-full text-left px-4 py-2 transition-colors flex items-center justify-between gap-2 ${ctxLayerLocked && !ctxDrawing?.locked ? 'opacity-40 cursor-not-allowed' : 'hover:bg-[var(--color-hover)] cursor-pointer'}`}
+                  >
+                    <span>{ctxDrawing?.locked ? 'Buka Kunci Gambar' : 'Kunci Gambar'}</span>
+                    <span className="text-[10px] font-mono text-[var(--color-text-muted)]">{ctxDrawing?.locked ? '🔓' : '🔒'}</span>
+                  </button>
+                  <button
+                    onClick={() => {
+                      if (ctxDrawing) {
+                        setDrawings(prev => prev.map(d => d.id === ctxDrawing.id ? { ...d, hidden: !d.hidden } : d));
+                        setContextMenu(null);
+                      }
+                    }}
+                    className="w-full text-left px-4 py-2 hover:bg-[var(--color-hover)] transition-colors flex items-center justify-between gap-2 cursor-pointer"
+                  >
+                    <span>{ctxDrawing?.hidden ? 'Tampilkan Gambar' : 'Sembunyikan Gambar'}</span>
+                    <span className="text-[10px] font-mono text-[var(--color-text-muted)]">{ctxDrawing?.hidden ? '👁' : '–'}</span>
                   </button>
                   <div className="w-full h-px bg-[var(--color-border)] my-1" />
                   <button
                     onClick={() => {
-                      const selected = drawings.find(d => d.id === contextMenu.drawingId);
-                      const isLocked = selected ? getEffectiveDrawingLocked(selected, layersMap, isLockedDrawings) : false;
-                      if (!isLocked) {
-                        setDrawings(prev => prev.filter(d => d.id !== contextMenu.drawingId));
+                      if (ctxDrawing && !ctxLocked) {
+                        setDrawings(prev => prev.filter(d => d.id !== ctxDrawing.id));
                         setSelectedDrawingId(null);
+                        commitDrawingHistory();
                       }
                       setContextMenu(null);
                     }}
-                    className="w-full text-left px-4 py-2.5 hover:bg-red-500/20 text-red-400 transition-colors flex items-center justify-between cursor-pointer"
+                    disabled={ctxLocked}
+                    className={`w-full text-left px-4 py-2 transition-colors flex items-center justify-between gap-2 ${ctxLocked ? 'opacity-40 cursor-not-allowed' : 'hover:bg-red-500/20 text-red-400 cursor-pointer'}`}
                   >
                     <span>Hapus Gambar</span>
+                    <span className="text-[10px] font-mono opacity-70">Del</span>
                   </button>
                 </>
-              ) : (
+                );
+              })() : (
                 <>
                   <button
                 onClick={() => {

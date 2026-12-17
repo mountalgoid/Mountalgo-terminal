@@ -325,7 +325,7 @@ export default function SelectedDrawingQuickBar({
         onMouseDown={handleBarDragStart}
         onTouchStart={handleBarDragStart}
         className="flex items-center justify-center cursor-grab active:cursor-grabbing text-cyan-500 hover:text-white p-0.5 rounded transition-colors shrink-0"
-        title="Geser Quick Bar"
+        title="Geser Quick Bar. Alt + Panah: geser posisi gambar (Shift = langkah besar)"
       >
         <GripVertical size={14} />
       </div>
@@ -608,7 +608,7 @@ export default function SelectedDrawingQuickBar({
       {/* Duplicate / Clone Button */}
       <button
         onClick={onDuplicate}
-        title="Duplikat / Kloning Gambar (Ctrl+D)"
+        title="Duplikat Gambar (Ctrl+D). Salin: Ctrl+C, Tempel: Ctrl+V"
         className="min-w-[32px] min-h-[32px] sm:min-w-0 sm:min-h-0 p-1.5 rounded-md text-[var(--color-text-muted)] hover:text-[var(--color-text)] hover:bg-[var(--color-hover)] transition-colors cursor-pointer flex items-center justify-center"
       >
         <Copy className="w-3.5 h-3.5" />

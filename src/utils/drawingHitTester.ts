@@ -321,7 +321,7 @@ export function getDrawingHitTest(
       const entryPrice = p1.price;
       const isLong = item.type === 'position_long';
 
-      const fallbackSpan = utils.priceRange > 0 ? Math.min(entryPrice * 0.015, utils.priceRange * 0.1) : entryPrice * 0.01;
+      const fallbackSpan = entryPrice * 0.008;
       let tpPrice = item.riskReward?.takeProfit;
       let slPrice = item.riskReward?.stopLoss;
 
