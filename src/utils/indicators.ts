@@ -86,6 +86,7 @@ export interface VolumeProfileDetailConfig {
   showVolumeLabels: boolean; // Show numbers on bars
   showHvnLvn: boolean; // Highlight High & Low volume nodes
   opacity: number; // Opacity (0.2 to 1.0)
+  fixedRangeLength?: number; // Bars used by the Fixed Range Left Volume Profile (FRVP); 0 = all loaded bars
 }
 
 export const DEFAULT_VOLUME_PROFILE_CONFIG: VolumeProfileDetailConfig = {
@@ -99,6 +100,7 @@ export const DEFAULT_VOLUME_PROFILE_CONFIG: VolumeProfileDetailConfig = {
   showVolumeLabels: true,
   showHvnLvn: true,
   opacity: 0.85,
+  fixedRangeLength: 0,
 };
 
 export interface IndicatorSettings {

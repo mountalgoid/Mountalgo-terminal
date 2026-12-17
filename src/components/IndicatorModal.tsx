@@ -693,7 +693,28 @@ export default function IndicatorModal({
                           </div>
                         </div>
 
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                          <div>
+                            <label className="text-[var(--color-text-muted)] block mb-1">
+                              Length FRVP ({localSettings.volumeProfileConfig.fixedRangeLength ?? 0} bar):
+                            </label>
+                            <input
+                              type="number"
+                              min="0"
+                              max="5000"
+                              step="10"
+                              value={localSettings.volumeProfileConfig.fixedRangeLength ?? 0}
+                              onChange={(e) =>
+                                updateSubConfig('volumeProfileConfig', {
+                                  fixedRangeLength: Math.max(0, parseInt(e.target.value || '0', 10)),
+                                })
+                              }
+                              className="w-full bg-[var(--color-panel)] border border-[var(--color-border)] rounded p-1.5 text-[var(--color-text)] font-medium"
+                            />
+                            <p className="text-[10px] text-[var(--color-text-muted)] mt-1">
+                              Jumlah bar terakhir untuk Left Volume Profile (FRVP) di Liquidity Heatmap. 0 = semua data.
+                            </p>
+                          </div>
                           <div>
                             <label className="text-[var(--color-text-muted)] block mb-1">Mode Pewarnaan Bar:</label>
                             <select

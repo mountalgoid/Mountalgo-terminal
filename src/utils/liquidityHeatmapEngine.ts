@@ -6485,9 +6485,13 @@ export function renderTopmostVolumeProfiles(params: {
     const vaPct = ((settings.leftVpValueAreaPercent ?? vpConfig.valueAreaPercent ?? 70)) / 100;
 
     let vpvrData: VolumeProfileResult | null = null;
-    // Fixed Range: build the profile from the full loaded candle series, not the viewport slice,
+    // Fixed Range: build the profile from the loaded candle series (or its last N bars), not the viewport slice,
     // so POC / VAH / VAL stay fixed while the chart is panned or zoomed.
-    const fixedCandles = allCandles && allCandles.length > 0 ? allCandles : visibleCandles;
+    const frLength = Math.max(0, Math.floor(vpConfig.fixedRangeLength ?? 0));
+    const sourceCandles = allCandles && allCandles.length > 0 ? allCandles : visibleCandles;
+    const fixedCandles = frLength > 0 && sourceCandles && sourceCandles.length > frLength
+      ? sourceCandles.slice(-frLength)
+      : sourceCandles;
     if (fixedCandles && fixedCandles.length > 0) {
       let fixedPriceMin = Infinity;
       let fixedPriceMax = -Infinity;
