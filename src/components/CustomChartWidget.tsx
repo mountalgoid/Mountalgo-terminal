@@ -130,7 +130,6 @@ import {
 } from '../utils/drawingLayerManager';
 import OrderFlowDomLadder from './OrderFlowDomLadder';
 import ChartTradePanel from './ChartTradePanel';
-import QuickScalperBar from './QuickScalperBar';
 import HoldPriceTraderMenu from './HoldPriceTraderMenu';
 import SLTPVerificationModal, { SLTPVerificationData } from './SLTPVerificationModal';
 import ChartNewsEventModal, { ChartNewsEconomicEvent } from './ChartNewsEventModal';
@@ -539,10 +538,6 @@ export default function CustomChartWidget({
   const [chartType, setChartType] = useState<ChartType>(() => {
     return (localStorage.getItem(`mountalgo_chart_type_${id}`) as any) || (localStorage.getItem('mountalgo_chart_type') as any) || 'candles';
   });
-  const [showQuickScalper, setShowQuickScalper] = useState<boolean>(() => {
-    return localStorage.getItem(`mountalgo_show_scalper_${id}`) === 'true';
-  });
-  const [scalperLotSize, setScalperLotSize] = useState<number>(0.1);
   const [showChartTypeDropdown, setShowChartTypeDropdown] = useState(false);
   const [showTimeframeDropdown, setShowTimeframeDropdown] = useState(false);
   const [showExtraOptionsDropdown, setShowExtraOptionsDropdown] = useState(false);
@@ -12418,24 +12413,6 @@ export default function CustomChartWidget({
                       <span className="font-mono opacity-60">Clean Controls</span>
                     </div>
 
-                    {/* 1-Click Scalper Toggle */}
-                    <button
-                      onClick={() => {
-                        const next = !showQuickScalper;
-                        setShowQuickScalper(next);
-                        localStorage.setItem(`mountalgo_show_scalper_${id}`, String(next));
-                      }}
-                      className="w-full flex items-center justify-between px-3 py-1.5 text-xs text-left hover:bg-[var(--color-bg)] cursor-pointer transition-colors"
-                    >
-                      <div className="flex items-center gap-2">
-                        <Zap size={14} className={showQuickScalper ? 'text-emerald-400' : 'text-zinc-500'} />
-                        <span>1-Click Scalper Bar</span>
-                      </div>
-                      <span className={`text-[10px] font-mono font-bold px-1.5 py-0.5 rounded ${showQuickScalper ? 'bg-emerald-500/20 text-emerald-300' : 'text-[var(--color-text-muted)]'}`}>
-                        {showQuickScalper ? 'ON' : 'OFF'}
-                      </span>
-                    </button>
-
                     {/* DOM Ladder Toggle */}
                     <button
                       onClick={() => setShowDomLadder((prev) => !prev)}
@@ -12685,21 +12662,6 @@ export default function CustomChartWidget({
       )}
 
       {/* 2. Real-time OHLCV Header Status HUD Removed */}
-
-      {/* 3. Fast Scalping & Hotkeys HUD Bar - Hidden in favor of new bottom compact HUD as requested */}
-      {!isToolbarMinimized && false && hotkeysEnabled && (
-        <div className="px-2 py-1 bg-[var(--color-bg)] border-b border-[var(--color-border)] relative">
-          <QuickScalperBar
-            symbol={activeSymbol}
-            chartId={id}
-            currentPrice={currentPrice || 0}
-            isForex={activeMarketPair.assetClass === 'Forex'}
-            onOpenHotkeyModal={() => setIsHotkeyModalOpen(true)}
-            isFocused={isThisChartFocused}
-            onFocusChart={() => setFocusedChart(id, activeSymbol)}
-          />
-        </div>
-      )}
 
       {/* 4. Canvas Engine Workspace & HUD Layout Wrapper */}
       <div className={`flex-1 w-full relative overflow-hidden flex min-h-0 ${tradePosition === "bottom" ? "flex-col" : "flex-col md:flex-row"}`}>
@@ -12997,63 +12959,6 @@ export default function CustomChartWidget({
                 symbol={activeSymbol} 
                 timeframe={timeframe} 
               />
-            </div>
-          )}
-
-          {/* Direct 1-Click Scalper Action Bar */}
-          {showQuickScalper && (
-            <div className="absolute top-2 left-1/2 -translate-x-1/2 z-30 flex items-center gap-1.5 bg-black/85 border border-white/15 px-3 py-1.5 rounded-lg shadow-2xl backdrop-blur-md animate-in fade-in zoom-in-95 duration-150 select-none">
-              <button
-                onClick={() => {
-                  executeOrder({
-                    symbol: activeSymbol,
-                    type: 'BUY',
-                    orderType: 'MARKET',
-                    size: scalperLotSize,
-                    price: currentPrice || 0,
-                  });
-                }}
-                className="px-3 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-mono font-black text-xs flex items-center gap-1 cursor-pointer transition-transform active:scale-95 shadow-md hover:shadow-emerald-500/30"
-              >
-                <span>BUY MKT</span>
-              </button>
-
-              <div className="flex items-center gap-1 bg-[var(--color-panel)] border border-[var(--color-border)] px-1.5 py-0.5 rounded">
-                <span className="text-[10px] font-mono text-[var(--color-text-muted)]">LOT:</span>
-                {[0.01, 0.1, 0.5, 1.0].map((size) => (
-                  <button
-                    key={size}
-                    onClick={() => setScalperLotSize(size)}
-                    className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-bold cursor-pointer transition-colors ${
-                      scalperLotSize === size
-                        ? 'bg-cyan-500 text-black'
-                        : 'text-zinc-300 hover:text-white hover:bg-[var(--color-bg)]'
-                    }`}
-                  >
-                    {size}
-                  </button>
-                ))}
-              </div>
-
-              <button
-                onClick={() => {
-                  executeOrder({
-                    symbol: activeSymbol,
-                    type: 'SELL',
-                    orderType: 'MARKET',
-                    size: scalperLotSize,
-                    price: currentPrice || 0,
-                  });
-                }}
-                className="px-3 py-1 rounded bg-rose-600 hover:bg-rose-500 text-white font-mono font-black text-xs flex items-center gap-1 cursor-pointer transition-transform active:scale-95 shadow-md hover:shadow-rose-500/30"
-              >
-                <span>SELL MKT</span>
-              </button>
-
-              <div className="pl-1 border-l border-[var(--color-border)] flex flex-col items-center">
-                <span className="text-[8px] font-mono text-[var(--color-text-muted)]">SPREAD</span>
-                <span className="text-[9px] font-mono font-bold text-amber-400">0.2 pips</span>
-              </div>
             </div>
           )}
 
